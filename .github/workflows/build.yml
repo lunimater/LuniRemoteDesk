@@ -55,6 +55,9 @@ jobs:
           if gh release view "$tag" >/dev/null 2>&1; then
             if [ "$GITHUB_REF" = "refs/tags/$tag" ]; then gh release upload "$tag" --clobber $files; else echo "Release $tag already exists; nothing to publish."; fi
           else
-            awk -v v="## $ver " 'index($0, v) == 1 {on = 1; next} /^## / {on = 0} on' CHANGELOG.md > notes.md
+            # Notes: this version's changelog entry, plus the entries of any versions that were
+            # never published on their own (everything down to the last published version).
+            prev=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" -q .tag_name 2>/dev/null | sed 's/^v//' || true)
+            awk -v v="## $ver " -v p="## $prev " 'index($0, v) == 1 {on = 1} p != "##  " && index($0, p) == 1 {on = 0} on' CHANGELOG.md > notes.md
             gh release create "$tag" --target "$GITHUB_SHA" --title "LuniRemoteDesk $ver" --notes-file notes.md $files
           fi
