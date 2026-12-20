@@ -824,6 +824,20 @@ void ClientSession::DeliverFrame(std::vector<uint8_t>&& data, bool key, int hevc
     queue_.clear();
     waitingKey_ = true;
     RequestKeyframe();
+    const uint64_t now = NowUs();
+    const int n = ++behind_;
+    behindTimes_[n % 3] = now;
+    // Three overloads within ten seconds while the picture is 10-bit: this PC can't afford the
+    // extra work, so ask for the normal 8-bit picture instead of stuttering on.
+    if (stream10_ && !tenBitDropped_ && n >= 3 && now - std::min({behindTimes_[0], behindTimes_[1], behindTimes_[2]}) < 10'000'000ull) {
+      tenBitDropped_ = true;
+      Log("client: 10-bit is too heavy for this PC; asking the host for 8-bit");
+      SendControl(ControlKind::No10Bit);
+    }
+    if (now - behindSentUs_ > 5'000'000ull) {
+      behindSentUs_ = now;
+      SendControl(ControlKind::DecoderBehind, (uint32_t)n);
+    }
     return;
   }
   if (key) queue_.clear();
@@ -835,6 +849,7 @@ void ClientSession::DecodeLoop() {
   SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
   VideoDecoder dec;
   int decHevc = -1, dec444 = -1, av1KeyFails = 0;
+  size_t decNameLen = 0;
   bool av1Refused = false, skipUntilKey = false;
   uint64_t lastCorruptUs = 0;
   while (run_) {
@@ -862,6 +877,8 @@ void ClientSession::DecodeLoop() {
         break;
       }
       av1KeyFails = 0;
+      decNameLen = 0;
+      stream10_ = false;
       decHevc = ef.codec;
       dec444 = ef.is444;
       std::lock_guard<std::mutex> lk(statsMu_);
@@ -873,6 +890,12 @@ void ClientSession::DecodeLoop() {
     if (skipUntilKey && !ef.key) continue;
     skipUntilKey = false;
     AVFrame* f = dec.Decode(ef.data.data(), ef.data.size());
+    if (dec.Name().size() != decNameLen) {  // the decoder learns "10-bit" from the first picture
+      decNameLen = dec.Name().size();
+      stream10_ = dec.Is10Bit();
+      std::lock_guard<std::mutex> lk(statsMu_);
+      stats_.decoder = dec.Name();
+    }
     // (A full frame is shown regardless, and this reacts at most once a second, so a decoder that
     // complains about everything can never freeze the picture for good.)
     if (dec.TakeCorrupt() && !ef.key && NowUs() - lastCorruptUs > 1'000'000ull) {

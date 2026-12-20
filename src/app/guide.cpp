@@ -28,8 +28,12 @@ struct Release {
 // Newest first. Add a block here with every release.
 const std::vector<Release>& Releases() {
   static const std::vector<Release> list = {
-      {"0.9.27", "10-bit shown in the statistics",
-       {"The statistics overlay and the self-test now say when the picture is really arriving in 10-bit. In 0.9.26 the picture was 10-bit but the label still read as 8-bit."}},
+      {"0.9.27", "Picture no longer pulses blurry",
+       {"Fixed: with 10-bit colour on a 4K screen the receiving PC could not keep up, so the picture went blurry and sharpened again about twice a second. Converting the 10-bit picture is now several times faster.",
+        "If a PC still can't keep up with 10-bit, it is switched off for that session by itself, with a short message.",
+        "Fixed: asking for 120 fps from a 60 Hz screen gave every frame only half its share of the bitrate, which made the picture softer than it should be.",
+        "The statistics overlay and the self-test now say when the picture is really arriving in 10-bit.",
+        "Install on both PCs."}},
       {"0.9.26", "10-bit colour, allowed apps, UPnP",
        {"Allowed apps (Hosting > Privacy): list the programs a guest may control. With it on, their keyboard and mouse only work in those programs; they still see the screen but can't click or type anywhere else. If they try, they get a short message saying why.",
         "Direct connection (UPnP) on the Tailscale page: asks your router to send Tailscale's port to this PC, so connections go direct instead of through a relay (less delay, higher quality). Only Tailscale's own port is opened. Needs UPnP switched on in the router; the page shows whether it worked.",

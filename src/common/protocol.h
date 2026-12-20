@@ -212,6 +212,8 @@ enum class ControlKind : uint8_t {
   RestartHost = 15,        // client -> host: restart the host PC
   Delay = 16,              // client -> host: value1 = measured round trip in ms (sent with Stats)
   AppLimit = 17,           // host -> client: input was ignored, the window isn't one of the host's allowed apps
+  No10Bit = 18,            // client -> host: "10-bit is too heavy for this PC, send 8-bit"
+  DecoderBehind = 19,      // client -> host: value1 = how often the decoder fell behind so far (for the host's log)
   KeepAlive = 11,          // host -> client while the guest is silent: "still here, session kept"
 };
 

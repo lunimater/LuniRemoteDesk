@@ -34,6 +34,7 @@ class DxgiCapture {
   ID3D11Device* Device() const { return dev_.Get(); }
   ID3D11DeviceContext* Context() const { return ctx_.Get(); }
   int Width() const { return width_; }
+  double RefreshHz() const { return refreshHz_; }  // of the captured monitor; 0 if unknown
   int Height() const { return height_; }
   RECT DesktopRect() const { return rect_; }
   int DisplayIndex() const { return index_; }
@@ -45,6 +46,7 @@ class DxgiCapture {
   ComPtr<ID3D11Texture2D> latest_;
   RECT rect_{};
   int width_ = 0, height_ = 0, index_ = 0;
+  double refreshHz_ = 0;
 };
 
 }  // namespace td

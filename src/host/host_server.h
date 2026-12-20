@@ -137,7 +137,7 @@ class HostServer {
   // A device is identified by its address, which on a tailnet belongs to exactly one device.
   bool DeviceApproved(const std::string& ip, const std::string& name);
   std::atomic<int> displayIndex_{-1};  // monitor picked by the guest for this session (-1: the host's setting)
-  std::atomic<bool> av1_{false}, encoderReset_{false};
+  std::atomic<bool> av1_{false}, encoderReset_{false}, no10Bit_{false};
   AudioCodec audioCodec_ = AudioCodec::Opus;
   std::atomic<int> targetKbps_{20000};
   std::atomic<int> maxW_{0}, maxH_{0};  // client's requested max stream size

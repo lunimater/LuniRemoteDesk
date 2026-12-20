@@ -24,6 +24,7 @@ class VideoDecoder {
   // Returns a newly allocated frame (caller frees with av_frame_free) or null.
   AVFrame* Decode(const uint8_t* data, size_t len);
   const std::string& Name() const { return name_; }
+  bool Is10Bit() const { return tenNoted_; }
   bool Hardware() const { return hw_ != nullptr; }
 
  private:

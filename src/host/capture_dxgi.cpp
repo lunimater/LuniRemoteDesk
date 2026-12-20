@@ -109,6 +109,7 @@ bool DxgiCapture::Init(int displayIndex, const std::wstring& preferDevice) {
   dup_->GetDesc(&dd);
   width_ = (int)dd.ModeDesc.Width;
   height_ = (int)dd.ModeDesc.Height;
+  refreshHz_ = dd.ModeDesc.RefreshRate.Denominator ? (double)dd.ModeDesc.RefreshRate.Numerator / dd.ModeDesc.RefreshRate.Denominator : 0;
   rect_ = o.desc.DesktopCoordinates;
   Log("capture: %s %dx%d @ %u/%u Hz", Narrow(o.desc.DeviceName).c_str(), width_, height_,
       dd.ModeDesc.RefreshRate.Numerator, dd.ModeDesc.RefreshRate.Denominator);

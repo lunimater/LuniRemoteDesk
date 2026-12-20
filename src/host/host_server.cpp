@@ -560,6 +560,7 @@ void HostServer::StartSession(const Endpoint& from, const AuthMsg& auth) {
   targetKbps_ = maxKbps_;
   // A guest that asks for AV1 gets H.265 if AV1 isn't possible here, and H.264 after that.
   av1_ = rq.codec == (uint8_t)VideoCodec::AV1 && cfg_.GetBool("allow_av1", true);
+  no10Bit_ = false;
   hevc_ = rq.codec >= (uint8_t)VideoCodec::HEVC && cfg_.GetBool("allow_hevc", true);
   maxW_ = rq.maxWidth;
   maxH_ = rq.maxHeight;
@@ -1006,6 +1007,16 @@ void HostServer::HandleControl(const ControlMsg& m) {
         Log("host: the guest switched to monitor %d", (int)m.value1 + 1);
       }
       break;
+    case ControlKind::No10Bit:
+      if (!no10Bit_.exchange(true)) {
+        Log("host: 10-bit is too heavy for the guest's PC; switching to 8-bit");
+        encoderReset_ = true;
+        keyRequested_ = true;
+      }
+      break;
+    case ControlKind::DecoderBehind:
+      Log("host: the guest's PC is not keeping up with decoding (%u times so far)", m.value1);
+      break;
     case ControlKind::CodecFallback:
       if (av1_) {
         Log("host: the guest's PC cannot decode AV1; switching to %s", hevc_ ? "H.265" : "H.264");
@@ -1343,13 +1354,17 @@ void HostServer::VideoLoop() {
       EncoderSettings es;
       es.width = outW;
       es.height = outH;
+      // The monitor delivers at most its refresh rate. Telling the encoder a higher rate than
+      // frames really arrive at halves the data it spends on each frame (a 60 Hz screen streamed
+      // "at 120 fps" got half its bitrate and blurrier full frames).
       es.fps = fps_;
+      if (cap.RefreshHz() > 1 && es.fps > (int)(cap.RefreshHz() + 0.5)) es.fps = (int)(cap.RefreshHz() + 0.5);
       es.bitrateKbps = targetKbps_ * 100 / (100 + fecPct_);
       es.hevc = hevc_;
       es.av1 = av1_;
       es.vendor = cfg_.Get("encoder", "auto");
       es.chroma444 = (reqFlags_ & kStream444) && !web_ && cfg_.GetBool("allow_444", true);
-      es.tenBit = (reqFlags_ & kStream10Bit) && !web_ && cfg_.GetBool("allow_10bit", true);
+      es.tenBit = (reqFlags_ & kStream10Bit) && !web_ && !no10Bit_ && cfg_.GetBool("allow_10bit", true);
       es.quality = quality == "lowlatency" ? EncodeQuality::LowLatency
                    : quality == "quality"  ? EncodeQuality::Quality
                                            : EncodeQuality::Balanced;

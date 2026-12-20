@@ -5,6 +5,8 @@ extern "C" {
 #include <libavutil/hwcontext.h>
 }
 
+#include <emmintrin.h>
+#include <algorithm>
 #include <cstring>
 #include <thread>
 #include <vector>
@@ -105,6 +107,18 @@ void VideoDecoder::Shutdown() {
 // A 10-bit picture as an 8-bit one the renderer can show (P010 -> NV12, yuv420p10 -> yuv420p).
 // The screen is 8-bit anyway; what 10-bit buys is that the encoder's rounding errors, the cause
 // of banding, are four times smaller before this last step.
+// One row of 16-bit samples to 8-bit, 16 samples at a time.
+static void Narrow16(const uint16_t* s, uint8_t* o, int n, int shift) {
+  int x = 0;
+  const __m128i count = _mm_cvtsi32_si128(shift);
+  for (; x + 16 <= n; x += 16) {
+    const __m128i a = _mm_srl_epi16(_mm_loadu_si128((const __m128i*)(s + x)), count);
+    const __m128i b = _mm_srl_epi16(_mm_loadu_si128((const __m128i*)(s + x + 8)), count);
+    _mm_storeu_si128((__m128i*)(o + x), _mm_packus_epi16(a, b));
+  }
+  for (; x < n; ++x) o[x] = (uint8_t)(s[x] >> shift);
+}
+
 static AVFrame* To8Bit(const AVFrame* src) {
   const bool p010 = src->format == AV_PIX_FMT_P010LE;
   AVFrame* dst = av_frame_alloc();
@@ -118,15 +132,20 @@ static AVFrame* To8Bit(const AVFrame* src) {
   av_frame_copy_props(dst, src);
   const int shift = p010 ? 8 : 2;
   const int planes = p010 ? 2 : 3;
-  for (int p = 0; p < planes; ++p) {
-    const int h = p == 0 ? src->height : (src->height + 1) / 2;
-    const int w = p == 0 ? src->width : p010 ? ((src->width + 1) / 2) * 2 : (src->width + 1) / 2;  // samples per row
-    for (int y = 0; y < h; ++y) {
-      const uint16_t* s = (const uint16_t*)(src->data[p] + (size_t)y * src->linesize[p]);
-      uint8_t* o = dst->data[p] + (size_t)y * dst->linesize[p];
-      for (int x = 0; x < w; ++x) o[x] = (uint8_t)(s[x] >> shift);
+  // A 4K picture is 12 million samples, 60 or more times a second: share the rows between cores.
+  const int parts = src->height >= 1000 ? (int)std::clamp(std::thread::hardware_concurrency(), 1u, 4u) : 1;
+  auto band = [&](int part) {
+    for (int p = 0; p < planes; ++p) {
+      const int h = p == 0 ? src->height : (src->height + 1) / 2;
+      const int w = p == 0 ? src->width : p010 ? ((src->width + 1) / 2) * 2 : (src->width + 1) / 2;  // samples per row
+      for (int y = h * part / parts; y < h * (part + 1) / parts; ++y)
+        Narrow16((const uint16_t*)(src->data[p] + (ptrdiff_t)y * src->linesize[p]), dst->data[p] + (ptrdiff_t)y * dst->linesize[p], w, shift);
     }
-  }
+  };
+  std::vector<std::thread> helpers;
+  for (int i = 1; i < parts; ++i) helpers.emplace_back(band, i);
+  band(0);
+  for (auto& t : helpers) t.join();
   return dst;
 }
 

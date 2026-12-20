@@ -271,6 +271,7 @@ void App::Connect(const std::string& host) {
   relativeMouse_ = false;
   lastCursorVisible_ = pendingCursorVisible_ = -1;
   padWarnShown_ = false;
+  tenBitNoteShown_ = false;
   hud_ = clientCfg_.GetBool("show_stats", false);
   Toast("Ctrl+Shift+M menu  |  Ctrl+Shift+S stats  |  Ctrl+Shift+I immersive", 4000);
   for (auto& p : pads_) p.dirty = p.c != nullptr;  // announce connected controllers
@@ -1107,6 +1108,10 @@ void App::UpdateGameHelpers() {
       if (clientCfg_.GetBool("game_mouse_notice", false))
         Toast(rel ? "Game mouse on (the game hid the cursor). Ctrl+Shift+R to toggle." : "Game mouse off");
     }
+  }
+  if (client_.TenBitDropped() && !tenBitNoteShown_) {
+    tenBitNoteShown_ = true;
+    Toast("10-bit colour switched off for this session: this PC could not decode it fast enough.", 7000);
   }
   if (const int n = client_.AppLimitNotes(); n != appLimitSeen_) {
     appLimitSeen_ = n;

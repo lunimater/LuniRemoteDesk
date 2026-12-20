@@ -111,6 +111,8 @@ class ClientSession {
   bool GamepadUnavailable() const { return gamepadUnavailable_; }
   // Counts the host's "that window isn't an allowed app" notes.
   int AppLimitNotes() const { return appLimitNotes_; }
+  // True once 10-bit was switched off because this PC could not decode it fast enough.
+  bool TenBitDropped() const { return tenBitDropped_; }
   // Latest rumble request from the host for pad `index` (consumed on read).
   bool TakeRumble(int index, uint8_t& large, uint8_t& small);
   uint16_t HostPort() const { return hostPort_; }
@@ -176,6 +178,11 @@ class ClientSession {
   std::atomic<uint64_t> cursorPos_{0};
   std::atomic<bool> gamepadUnavailable_{false};
   std::atomic<int> appLimitNotes_{0};
+  // Decoder overload: how often the queue overflowed, and whether 10-bit was given up because of it.
+  std::atomic<int> behind_{0};
+  std::atomic<bool> stream10_{false}, tenBitDropped_{false};
+  uint64_t behindTimes_[3] = {0, 0, 0};
+  uint64_t behindSentUs_ = 0;
   std::mutex rumbleMu_;
   struct Rumble { bool pending = false; uint8_t large = 0, small = 0; } rumble_[4];
   std::atomic<ClientState> state_{ClientState::Idle};
