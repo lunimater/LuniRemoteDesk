@@ -41,14 +41,20 @@ jobs:
           path: |
             LuniRemoteDesk-win64.zip
             LuniRemoteDesk-win64.zip.sha256
-      - name: Attach to the release
-        if: startsWith(github.ref, 'refs/tags/v')
+      # A release is made automatically the first time a version number reaches main:
+      # bump src/version.h, push, and the zip appears under Releases as v<version>.
+      # Pushing a tag like v1.2.3 by hand works too.
+      - name: Publish the release
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" --clobber LuniRemoteDesk-win64.zip LuniRemoteDesk-win64.zip.sha256
+          ver=$(awk '/LRD_VERSION_MAJOR/{a=$3} /LRD_VERSION_MINOR/{b=$3} /LRD_VERSION_PATCH/{c=$3} END{print a"."b"."c}' src/version.h)
+          tag="v$ver"
+          files="LuniRemoteDesk-win64.zip LuniRemoteDesk-win64.zip.sha256"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            if [ "$GITHUB_REF" = "refs/tags/$tag" ]; then gh release upload "$tag" --clobber $files; else echo "Release $tag already exists; nothing to publish."; fi
           else
-            gh release create "$GITHUB_REF_NAME" --title "LuniRemoteDesk ${GITHUB_REF_NAME#v}" --generate-notes \
-              LuniRemoteDesk-win64.zip LuniRemoteDesk-win64.zip.sha256
+            awk -v v="## $ver " 'index($0, v) == 1 {on = 1; next} /^## / {on = 0} on' CHANGELOG.md > notes.md
+            gh release create "$tag" --target "$GITHUB_SHA" --title "LuniRemoteDesk $ver" --notes-file notes.md $files
           fi

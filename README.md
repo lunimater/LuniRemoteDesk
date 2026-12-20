@@ -99,7 +99,7 @@ scripts/build-mingw.sh        # -> out/LuniRemoteDesk.exe (one static exe, no DL
 
 The script downloads pinned versions of SDL2, Opus, FFmpeg (built in an LGPL configuration with only the
 codecs the app uses), Dear ImGui and ViGEmClient. `.github/workflows/build.yml` runs the same script on every
-push and attaches the zip to a release when you push a tag like `v0.9.9`.
+push and publishes a release automatically the first time a new version number in `src/version.h` reaches `main`.
 
 There is also a CMake project for Visual Studio 2022 (`scripts\build.ps1`, which downloads a prebuilt LGPL
 FFmpeg). **It has not been tested**; fixes are welcome.
