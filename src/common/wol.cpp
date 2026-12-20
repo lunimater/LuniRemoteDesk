@@ -1,4 +1,6 @@
 #include "wol.h"
+
+#include <algorithm>
 #include "crypto.h"
 
 #include <winsock2.h>
@@ -225,6 +227,56 @@ std::vector<std::string> FindHosts(const std::vector<std::string>& ips, int star
     }
   }
   return found;
+}
+
+std::string TestConnection(const std::string& ip, int startPort) {
+  NetInit();
+  UdpSocket sock;
+  Endpoint base;
+  if (!sock.Open(0) || !Resolve(ip, (uint16_t)startPort, base)) return "Could not start the test.";
+  uint8_t probe[sizeof(PacketHeader)] = {};
+  probe[0] = (uint8_t)PacketType::Probe;
+  auto ask = [&](const Endpoint& to, int waitMs, Endpoint* from) -> double {
+    const uint64_t t0 = NowUs();
+    sock.SendTo(to, probe, sizeof(probe));
+    while ((int)((NowUs() - t0) / 1000) < waitMs) {
+      uint8_t rx[128];
+      Endpoint f;
+      int n = sock.RecvFrom(rx, sizeof(rx), f, 20);
+      if (n >= (int)sizeof(PacketHeader) && rx[0] == (uint8_t)PacketType::ProbeAck && f.addr.sin_addr.s_addr == to.addr.sin_addr.s_addr) {
+        if (from) *from = f;
+        return (NowUs() - t0) / 1000.0;
+      }
+    }
+    return -1;
+  };
+  // Find the port that answers (the first packets also let Tailscale set up its path).
+  Endpoint host;
+  bool found = false;
+  for (int round = 0; round < 3 && !found; ++round)
+    for (int p = 0; p < kHostPortSpan && !found; ++p) {
+      Endpoint e = base;
+      e.addr.sin_port = htons((uint16_t)(startPort + p));
+      found = ask(e, round ? 250 : 120, &host) >= 0;
+    }
+  if (!found) return "No answer. The PC may be off, not hosting, or on a version older than 0.9.8.";
+  int got = 0;
+  double sum = 0, worst = 0;
+  for (int i = 0; i < 20; ++i) {
+    const double ms = ask(host, 400, nullptr);
+    if (ms >= 0) { ++got; sum += ms; worst = std::max(worst, ms); }
+    Sleep(30);
+  }
+  const int lost = 20 - got;
+  const double avg = got ? sum / got : 0;
+  const std::string path = TailscalePathTo(ip);
+  char b[320];
+  const char* verdict = lost >= 3 || avg > 80 ? "expect stutter; fine for light desktop work"
+                        : lost >= 1 || avg > 30 || worst > 100 || path == "relay" ? "fine for desktop work; games may stutter"
+                                                                                  : "good for games at high frame rates";
+  snprintf(b, sizeof(b), "%.0f ms delay (worst %.0f), %d of 20 packets lost%s: %s", avg, worst, lost,
+           path == "relay" ? ", relayed through Tailscale" : path == "direct" ? ", direct path" : "", verdict);
+  return b;
 }
 
 }  // namespace td

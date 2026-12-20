@@ -4,6 +4,7 @@
 
 #include <future>
 #include <utility>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,9 @@
 struct AVFrame;
 
 namespace td {
+
+// Last lines of a text file (the end of a log).
+std::vector<std::string> ReadLogTail(const std::string& path, size_t maxBytes = 48 * 1024);
 
 class App {
  public:
@@ -239,6 +243,16 @@ class App {
   std::string updateMsg_;
   std::future<UpdateCandidate> folderCheck_;
   bool folderChecking_ = false;
+  // Per-device extras on the Computers page: nickname, favourite, last use, own stream settings, connection test.
+  std::string DevKey(const char* prefix, const std::string& id);
+  std::string Pref(const std::string& host, const char* key, const std::string& def);
+  std::future<std::string> testJob_;
+  std::string testIp_;
+  std::map<std::string, std::string> testResult_;
+  bool shotPending_ = false, restartPending_ = false;
+  uint64_t restartArmedUs_ = 0;
+  long long historySize_ = -1;
+  void SaveRemoteScreenshot();
   bool demo_ = false;
   std::string shotDir_;
   void SetupDemo();

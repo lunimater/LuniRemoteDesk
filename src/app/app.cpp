@@ -212,10 +212,12 @@ void App::Connect(const std::string& host) {
   o.portSpan = span;
   o.password = pw;
   o.localPort = (uint16_t)clientCfg_.GetInt("client_port", 0);
-  o.fps = clientCfg_.GetInt("fps", 0);
-  o.maxBitrateKbps = clientCfg_.GetInt("bandwidth_mbps", 0) * 1000;
+  const std::string hostOnly = h.substr(0, h.rfind(':') == std::string::npos ? h.size() : h.rfind(':'));
+  o.fps = atoi(Pref(hostOnly, "fps", "0").c_str());
+  o.maxBitrateKbps = atoi(Pref(hostOnly, "bandwidth_mbps", "0").c_str()) * 1000;
+  restartPending_ = false;
   {
-    std::string res = clientCfg_.Get("stream_resolution", "display");
+    std::string res = Pref(hostOnly, "stream_resolution", "display");
     if (res == "display") {
       SDL_DisplayMode dm{};
       if (SDL_GetCurrentDisplayMode(SDL_GetWindowDisplayIndex(win_), &dm) == 0) {
@@ -240,7 +242,7 @@ void App::Connect(const std::string& host) {
   o.clipboard = clientCfg_.GetBool("clipboard_sync", true);
   {
     // "codec" replaced the old on/off "hevc" setting.
-    const std::string codec = clientCfg_.Get("codec", clientCfg_.GetBool("hevc", true) ? "hevc" : "h264");
+    const std::string codec = Pref(hostOnly, "codec", clientCfg_.GetBool("hevc", true) ? "hevc" : "h264");
     o.av1 = codec == "av1";
     o.hevc = codec != "h264";
   }
@@ -422,9 +424,9 @@ void App::HandleEvent(const SDL_Event& e) {
     }
     return;
   }
-  // Minimizing does the same, except in the middle of a remote session.
+  // Minimizing is an ordinary minimize to the taskbar, unless the user asked for it to hide the window too.
   if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_MINIMIZED && !streaming_ &&
-      clientCfg_.GetBool("tray", true)) {
+      clientCfg_.GetBool("tray", true) && clientCfg_.GetBool("tray_on_minimize", false)) {
     HideToTray();
     return;
   }
@@ -466,6 +468,8 @@ void App::HandleEvent(const SDL_Event& e) {
       switch (e.key.keysym.sym) {
         case SDLK_m: SetOverlay(!overlay_); return;
         case SDLK_q: Disconnect(); return;
+        case SDLK_p: shotPending_ = true; return;            // picture of the remote screen
+        case SDLK_DELETE: client_.SendCtrlAltDel(); return;  // Ctrl+Shift+Del -> Ctrl+Alt+Del on the host
         case SDLK_d:  // next monitor of the host
           if (client_.HostDisplays() > 1) {
             const int next = (client_.HostDisplay() + 1) % client_.HostDisplays();
@@ -780,6 +784,8 @@ void App::UpdateSideChannel() {
   if (!knownSaved_ && !client_.HostMacs().empty()) {
     knownSaved_ = true;
     MarkKnown(connectedHost_.substr(0, connectedHost_.rfind(':')));  // without a ":port"
+    clientCfg_.Set(DevKey("last_", connectedHost_.substr(0, connectedHost_.rfind(':'))), std::to_string((long long)time(nullptr)));
+    clientCfg_.Save();
   }
   // Remember the host's network card addresses so it can be woken later.
   if (!macSaved_) {
@@ -824,6 +830,45 @@ static std::string KnownKey(const std::string& id) {
   std::string key = "known_";
   for (char c : id) key.push_back(isalnum((unsigned char)c) ? c : '_');
   return key;
+}
+
+std::string App::DevKey(const char* prefix, const std::string& id) {
+  std::string key = prefix;
+  for (char c : id) key.push_back(isalnum((unsigned char)c) ? c : '_');
+  return key;
+}
+
+// A stream setting for one host: that PC's own value if one was chosen, otherwise the general one.
+std::string App::Pref(const std::string& host, const char* key, const std::string& def) {
+  const std::string own = clientCfg_.Get(DevKey("p_", host) + "_" + key);
+  return own.empty() ? clientCfg_.Get(key, def) : own;
+}
+
+void App::SaveRemoteScreenshot() {
+  shotPending_ = false;
+  if (videoRect_.w <= 0 || videoRect_.h <= 0) return;
+  std::vector<uint8_t> px((size_t)videoRect_.w * videoRect_.h * 4), png;
+  if (SDL_RenderReadPixels(ren_, &videoRect_, SDL_PIXELFORMAT_BGRA32, px.data(), videoRect_.w * 4) != 0 ||
+      !EncodePng(px.data(), videoRect_.w, videoRect_.h, png)) {
+    Toast("Could not take the screenshot.", 3000);
+    return;
+  }
+  wchar_t prof[MAX_PATH] = L"";
+  GetEnvironmentVariableW(L"USERPROFILE", prof, MAX_PATH);
+  const std::wstring dir = std::wstring(prof) + L"\\Pictures\\LuniRemoteDesk";
+  CreateDirectoryW((std::wstring(prof) + L"\\Pictures").c_str(), nullptr);
+  CreateDirectoryW(dir.c_str(), nullptr);
+  SYSTEMTIME t;
+  GetLocalTime(&t);
+  wchar_t name[96];
+  swprintf(name, 96, L"\\Remote %04d-%02d-%02d %02d.%02d.%02d.png", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+  if (FILE* f = _wfopen((dir + name).c_str(), L"wb")) {
+    fwrite(png.data(), 1, png.size(), f);
+    fclose(f);
+    Toast("Screenshot saved in Pictures > LuniRemoteDesk", 3000);
+  } else {
+    Toast("Could not save the screenshot.", 3000);
+  }
 }
 
 void App::MarkKnown(const std::string& id) {
@@ -1181,6 +1226,22 @@ int App::Run() {
         return true;
       };
       if (dropped(L"run-screenshots.txt") && launch(L"--screenshots")) Log("pictures started by run-screenshots.txt");
+      // "Someone connected" notice: the host (which may be the background service) writes the session history.
+      {
+        std::string hist = hostCfg_.Path();
+        hist = hist.substr(0, hist.find_last_of("\\/") + 1) + "sessions.log";
+        WIN32_FILE_ATTRIBUTE_DATA fa{};
+        const long long size = GetFileAttributesExW(Widen(hist).c_str(), GetFileExInfoStandard, &fa) ? (long long)fa.nFileSizeLow : 0;
+        if (historySize_ >= 0 && size > historySize_ && hostCfg_.GetBool("notify_connect", true)) {
+          const std::vector<std::string> tail = ReadLogTail(hist);
+          if (!tail.empty() && tail.back().find("| connected |") != std::string::npos) {
+            std::string who = tail.back().substr(tail.back().find("| connected |") + 13);
+            while (!who.empty() && who[0] == ' ') who.erase(0, 1);
+            tray_.Notify(L"Someone connected to this PC", Widen(who));
+          }
+        }
+        historySize_ = size;
+      }
       if (dropped(L"run-selftest.txt") && !streaming_ && launch(L"--self-test")) {
         selfTestStartedUs_ = NowUs();
         Log("self-test started by run-selftest.txt");
@@ -1205,7 +1266,7 @@ int App::Run() {
         if (st == ClientState::Failed && client_.Lost() && !reconnecting_) {
           reconnecting_ = true;
           reconnectTries_ = 0;
-          reconnectUntilUs_ = tnow + 120'000'000ull;
+          reconnectUntilUs_ = tnow + (restartPending_ ? 480'000'000ull : 120'000'000ull);  // a restart takes longer
           Log("client: no contact with the host for 30 seconds, reconnecting");
           Reconnect();
           continue;
@@ -1281,6 +1342,7 @@ int App::Run() {
       videoRect_.x = (ow - videoRect_.w) / 2;
       videoRect_.y = (oh - videoRect_.h) / 2;
       SDL_RenderCopy(ren_, tex_, nullptr, &videoRect_);
+      if (shotPending_) SaveRemoteScreenshot();  // before the menus are drawn over it
     }
     ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(), ren_);
     SDL_RenderPresent(ren_);

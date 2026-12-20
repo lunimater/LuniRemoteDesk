@@ -570,7 +570,33 @@ void HostServer::StartSession(const Endpoint& from, const AuthMsg& auth) {
 }
 
 // Session start shared by desktop (UDP) and browser (WebSocket) guests.
+void HostServer::History(const std::string& line) {
+  std::string path = cfg_.Path();
+  path = path.substr(0, path.find_last_of("\\/") + 1) + "sessions.log";
+  SYSTEMTIME t;
+  GetLocalTime(&t);
+  char stamp[40];
+  snprintf(stamp, sizeof(stamp), "%04d-%02d-%02d %02d:%02d:%02d", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+  if (FILE* f = _wfopen(Widen(path).c_str(), L"ab")) {
+    fprintf(f, "%s | %s\r\n", stamp, line.c_str());
+    fclose(f);
+  }
+}
+
 void HostServer::BeginCommon() {
+  {
+    // Who is connecting, for the session history and the "someone connected" notice.
+    std::string name, addr;
+    {
+      std::lock_guard<std::mutex> lk(statsMu_);
+      name = guestName_;
+    }
+    if (WebSession* ws = web_.load()) addr = ws->deviceIp.empty() ? "browser" : ws->deviceIp + ", browser";
+    else { addr = peer_.ToString(); addr = addr.substr(0, addr.find(':')); }
+    historyWho_ = (name.empty() ? "A device" : name) + " (" + addr + ")";
+    sessionStartedUs_ = NowUs();
+    if (!cfg_.GetBool("selftest", false) && addr != "127.0.0.1") History("connected | " + historyWho_);
+  }
   lastRecvUs_ = lastInputUs_ = lastRateChangeUs_ = NowUs();
   lastInputSeq_ = 0;
   gamepadWarned_ = false;
@@ -674,6 +700,14 @@ void HostServer::BeginCommon() {
 void HostServer::EndSession(const char* why, ControlKind notify, bool lock) {
   std::lock_guard<std::recursive_mutex> lk(sessionMu_);
   if (!streaming_) return;
+  if (sessionStartedUs_ && historyWho_.find("(127.0.0.1)") == std::string::npos && !cfg_.GetBool("selftest", false)) {
+    const uint64_t secs = (NowUs() - sessionStartedUs_) / 1'000'000ull;
+    char dur[48];
+    if (secs < 90) snprintf(dur, sizeof(dur), "%llu s", (unsigned long long)secs);
+    else snprintf(dur, sizeof(dur), "%llu min", (unsigned long long)((secs + 30) / 60));
+    History("ended     | " + historyWho_ + " | " + dur + " | " + why);
+  }
+  sessionStartedUs_ = 0;
   WebSession* web = web_;
   if (web) {
     web->SendText(notify == ControlKind::Kicked ? "{\"t\":\"bye\",\"text\":\"The host ended the session.\"}"
@@ -884,6 +918,34 @@ void HostServer::HandleControl(const ControlMsg& m) {
   switch ((ControlKind)m.kind) {
     case ControlKind::RequestKeyframe:
       keyRequested_ = true;
+      break;
+    case ControlKind::SendSas: {
+      // Ctrl+Alt+Del can't be typed remotely; Windows only takes it from a service.
+      bool sent = false;
+      if (HANDLE e = OpenEventW(EVENT_MODIFY_STATE, FALSE, L"Global\\LuniRemoteDeskSAS")) {
+        sent = SetEvent(e) != 0;
+        CloseHandle(e);
+      }
+      if (!sent) {
+        if (HMODULE sas = LoadLibraryW(L"sas.dll")) {
+          if (auto fn = (void(WINAPI*)(BOOL))GetProcAddress(sas, "SendSAS")) { fn(FALSE); sent = true; }
+          FreeLibrary(sas);
+        }
+      }
+      Log("host: Ctrl+Alt+Del requested by the guest%s", sent ? "" : " (not possible: needs Start with Windows / the background service)");
+      break;
+    }
+    case ControlKind::RestartHost:
+      if (cfg_.GetBool("allow_remote_restart", true)) {
+        Log("host: the guest asked to restart this PC");
+        History("restart   | requested by " + historyWho_);
+        wchar_t sys[MAX_PATH];
+        GetSystemDirectoryW(sys, MAX_PATH);
+        std::string out;
+        RunHidden(L"\"" + std::wstring(sys) + L"\\shutdown.exe\" /r /t 5 /c \"Restart requested through LuniRemoteDesk\"", out, 8000, nullptr);
+      } else {
+        Log("host: restart refused (switched off under Hosting > Privacy)");
+      }
       break;
     case ControlKind::SelectDisplay:
       if (!web_ && cfg_.GetBool("allow_display_switch", true) && sessionDisplay_.empty()) {

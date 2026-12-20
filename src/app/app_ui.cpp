@@ -20,6 +20,7 @@ extern "C" {
 #include "../host/virtual_gamepads.h"
 #include "../version.h"
 #include "installer.h"
+#include "../common/wol.h"
 #include "selftest.h"
 #include "../host/service.h"
 #include "app.h"
@@ -396,9 +397,11 @@ void App::DrawComputers() {
       if (showAll || pr.hosting || KnownDevice(pr)) list.push_back(&pr);
       else ++hiddenCount;
     }
-    std::stable_sort(list.begin(), list.end(), [](auto a, auto b) {
-      return (a->hosting * 2 + a->online) > (b->hosting * 2 + b->online);
+    std::stable_sort(list.begin(), list.end(), [&](auto a, auto b) {
+      const int fa = clientCfg_.Get(DevKey("fav_", a->ip)) == "1", fb = clientCfg_.Get(DevKey("fav_", b->ip)) == "1";
+      return (fa * 4 + a->hosting * 2 + a->online) > (fb * 4 + b->hosting * 2 + b->online);
     });
+    if (testJob_.valid() && testJob_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) testResult_[testIp_] = testJob_.get();
     if (list.empty() && peersLoaded_) {
       ui::BeginCard("empty", ICON_SEARCH, hiddenCount ? "No device is running LuniRemoteDesk" : "No other devices yet",
                     hiddenCount ? "Open LuniRemoteDesk on the PC you want to reach and make sure Hosting is switched on. "
@@ -429,7 +432,64 @@ void App::DrawComputers() {
                   ui::Col(pr.online ? P.accent : P.muted), icon);
       ImGui::SetCursorScreenPos(ImVec2(c.x + t + S(14), c.y + S(2)));
       ImGui::PushFont(ui::fMedium);
-      ImGui::TextUnformatted(pr.name.c_str());
+      {
+        const std::string nick = clientCfg_.Get(DevKey("nick_", pr.ip));
+        const bool fav = clientCfg_.Get(DevKey("fav_", pr.ip)) == "1";
+        ImGui::TextUnformatted(((fav ? std::string(ICON_CIRCLE_CHECK "  ") : std::string()) + (nick.empty() ? pr.name : nick)).c_str());
+        // Options for this PC: nickname, favourite, connection test and its own stream settings.
+        const ImVec2 back = ImGui::GetCursorScreenPos();
+        ImGui::SetCursorScreenPos(ImVec2(c.x + w - S(36) - S(40), c.y));
+        if (ui::IconButton(ICON_SLIDERS_HORIZONTAL, "Options for this PC")) ImGui::OpenPopup("devopts");
+        ImGui::SetCursorScreenPos(back);
+        ImGui::SetNextWindowSize(ImVec2(S(440), 0));
+        if (ImGui::BeginPopup("devopts")) {
+          ImGui::PushFont(ui::fMedium);
+          ImGui::TextUnformatted(pr.name.c_str());
+          ImGui::PopFont();
+          const std::string last = clientCfg_.Get(DevKey("last_", pr.ip));
+          if (!last.empty()) {
+            time_t t = (time_t)atoll(last.c_str());
+            char when[64] = "";
+            if (struct tm* lt = localtime(&t)) strftime(when, sizeof(when), "%d %b %Y, %H:%M", lt);
+            ui::TextMuted("Last connected: %s", when);
+          }
+          ui::BeginRows("devopts");
+          ui::Row("Nickname", nullptr, [&] { cfgui::TextField(clientCfg_, DevKey("nick_", pr.ip).c_str(), pr.name.c_str()); });
+          ui::Row("Favourite", "Listed first.", [&] { cfgui::Toggle(clientCfg_, DevKey("fav_", pr.ip).c_str(), false); });
+          const std::string pk = DevKey("p_", pr.ip) + "_";
+          ui::Row("Resolution", "For this PC only.", [&] {
+            cfgui::Combo(clientCfg_, (pk + "stream_resolution").c_str(), {{"", "Same as my settings"}, {"display", "Match this display"},
+                         {"native", "Host native"}, {"1080", "Up to 1080p"}, {"1440", "Up to 1440p"}, {"2160", "Up to 4K"}}, "");
+          });
+          ui::Row("Frame rate", nullptr, [&] {
+            cfgui::Combo(clientCfg_, (pk + "fps").c_str(), {{"", "Same as my settings"}, {"30", "30"}, {"60", "60"}, {"120", "120"},
+                         {"144", "144"}, {"240", "240"}}, "");
+          });
+          ui::Row("Bandwidth limit", nullptr, [&] {
+            cfgui::Combo(clientCfg_, (pk + "bandwidth_mbps").c_str(), {{"", "Same as my settings"}, {"10", "10 Mbps"}, {"20", "20 Mbps"},
+                         {"30", "30 Mbps"}, {"50", "50 Mbps"}, {"80", "80 Mbps"}, {"100", "100 Mbps"}, {"150", "150 Mbps"}}, "");
+          });
+          ui::Row("Video codec", nullptr, [&] {
+            cfgui::Combo(clientCfg_, (pk + "codec").c_str(), {{"", "Same as my settings"}, {"av1", "AV1"}, {"hevc", "H.265 (HEVC)"},
+                         {"h264", "H.264"}}, "");
+          });
+          ui::EndRows();
+          ImGui::BeginDisabled(testJob_.valid() || !pr.online);
+          if (ui::Button(testJob_.valid() && testIp_ == pr.ip ? ICON_REFRESH_CW "  Testing..." : ICON_ACTIVITY "  Test the connection")) {
+            testIp_ = pr.ip;
+            testResult_.erase(pr.ip);
+            const std::string ip = pr.ip;
+            testJob_ = std::async(std::launch::async, [ip] { return TestConnection(ip, kDefaultHostPort); });
+          }
+          ImGui::EndDisabled();
+          if (testResult_.count(pr.ip)) {
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + S(410));
+            ui::TextMuted("%s", testResult_[pr.ip].c_str());
+            ImGui::PopTextWrapPos();
+          }
+          ImGui::EndPopup();
+        }
+      }
       ImGui::PopFont();
       ImGui::SetCursorScreenPos(ImVec2(c.x + t + S(14), c.y + S(24)));
       ImGui::PushFont(ui::fSmall);
@@ -630,7 +690,7 @@ void App::DrawClientSettings() {
     });
     ui::Row("Open maximized", "Start as a window that fills the screen down to the taskbar. F11 switches to true "
             "fullscreen.", [&] { cfgui::Toggle(clientCfg_, "app_maximized", true); });
-    ui::Row("Keep running in the notification area", "Closing or minimizing the window hides it instead of quitting: "
+    ui::Row("Keep running in the notification area", "Closing the window with X hides it instead of quitting: "
             "no window and no taskbar button, only a small icon next to the clock (under the hidden icons arrow). "
             "Click the icon to open the app; right-click it to quit.", [&] {
       const bool was = clientCfg_.GetBool("tray", true);
@@ -640,6 +700,8 @@ void App::DrawClientSettings() {
         if (now) tray_.Create(); else tray_.Destroy();
       }
     });
+    ui::Row("Hide when minimized", "Also hide the window in the notification area when you minimize it. Off: minimizing "
+            "leaves it on the taskbar as usual.", [&] { cfgui::Toggle(clientCfg_, "tray_on_minimize", false); });
     ui::EndRows();
     ui::EndCard();
   } else {
@@ -1049,6 +1111,8 @@ void App::DrawHostSettings() {
             "The PC locks when the guest leaves.", [&] { cfgui::Toggle(hostCfg_, "privacy_mode", true); });
     ui::Row("Block local input", "In privacy mode, ignore this PC's keyboard and mouse. Ctrl+Alt+Del always works.",
             [&] { cfgui::Toggle(hostCfg_, "privacy_block_local_input", true); });
+    ui::Row("Remote restart", "Let a connected guest restart this PC from the session menu. With Start with Windows on, "
+            "hosting comes back by itself after the restart.", [&] { cfgui::Toggle(hostCfg_, "allow_remote_restart", true); });
     ui::Row("Lock when the guest leaves", "Always on with privacy mode.", [&] {
       if (hostCfg_.GetBool("privacy_mode", true)) {
         bool on = true;
@@ -1407,7 +1471,7 @@ void App::DrawUpdates() {
   }
 }
 
-static std::vector<std::string> ReadLogTail(const std::string& path, size_t maxBytes = 48 * 1024) {
+std::vector<std::string> ReadLogTail(const std::string& path, size_t maxBytes) {
   std::vector<std::string> lines;
   FILE* f = _wfopen(Widen(path).c_str(), L"rb");
   if (!f) return lines;
@@ -1434,9 +1498,28 @@ void App::DrawLog() {
   ui::PageHeader(ICON_ACTIVITY, "Activity", "What LuniRemoteDesk has been doing, for troubleshooting.");
   std::vector<std::string> tabs = {"This app"};
   if (serviceInstalled_) tabs.push_back("Host service");
+  tabs.push_back("Sessions");
   tabs.push_back("Self-test");
   if (logTab_ >= (int)tabs.size()) logTab_ = 0;
   ui::Segmented("tabs", tabs, logTab_);
+  if (logTab_ == (int)tabs.size() - 2) {
+    std::string hist = hostCfg_.Path();
+    hist = hist.substr(0, hist.find_last_of("\\/") + 1) + "sessions.log";
+    ui::BeginCard("sessions", ICON_HISTORY, "Who connected to this PC",
+                  "Every remote session: when it started, which device it was, how long it lasted and how it ended. Newest first.");
+    ui::BeginRows("sessions");
+    ui::Row("Tell me when someone connects", "A Windows notification the moment a remote session starts.",
+            [&] { cfgui::Toggle(hostCfg_, "notify_connect", true); });
+    ui::EndRows();
+    ui::EndCard();
+    const std::vector<std::string> lines = ReadLogTail(hist);
+    ImGui::PushFont(ui::fSmall);
+    if (lines.empty()) ui::TextMuted("Nobody has connected yet.");
+    for (size_t i = lines.size(); i-- > 0;)
+      ui::TextColored(lines[i].find("| connected |") != std::string::npos ? P.good : P.text, "%s", lines[i].c_str());
+    ImGui::PopFont();
+    return;
+  }
   if (logTab_ == (int)tabs.size() - 1) {
     ui::BeginCard("selftest", ICON_ACTIVITY, "Self-test",
                   "This PC hosts and connects to itself for about a minute: once per video encoder, and twice with "
@@ -1629,6 +1712,31 @@ void App::DrawOverlay() {
   }
   ImGui::SameLine();
   if (ui::Button(ICON_LOG_OUT "  Disconnect", ui::Btn::Danger)) Disconnect();
+  // Things that can't be done with the keyboard from afar.
+  if (ui::Button(ICON_KEY_ROUND "  Ctrl+Alt+Del")) {
+    client_.SendCtrlAltDel();
+    SetOverlay(false);
+  }
+  ImGui::SameLine();
+  if (ui::Button(ICON_MONITOR "  Screenshot")) {
+    shotPending_ = true;
+    SetOverlay(false);
+  }
+  ImGui::SameLine();
+  {
+    const bool armed = restartArmedUs_ && NowUs() - restartArmedUs_ < 5'000'000ull;
+    if (ui::Button(armed ? ICON_POWER "  Click again to restart the host" : ICON_POWER "  Restart host", armed ? ui::Btn::Danger : ui::Btn::Secondary)) {
+      if (armed) {
+        client_.RestartHost();
+        restartPending_ = true;
+        restartArmedUs_ = 0;
+        SetOverlay(false);
+        Toast("The host is restarting. This window reconnects by itself when it is back (a few minutes).", 15000);
+      } else {
+        restartArmedUs_ = NowUs();
+      }
+    }
+  }
   if (micOn) {
     // Step by step, so it's clear where the sound stops if something is wrong.
     ImGui::PushFont(ui::fSmall);

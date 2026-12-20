@@ -243,6 +243,25 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
   g_wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
   ReportStatus(SERVICE_RUNNING);
 
+  // Ctrl+Alt+Del for remote guests: Windows accepts a software Ctrl+Alt+Del only from a
+  // service, and only if this policy allows services to send it (1 = services).
+  {
+    HKEY k;
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", 0, nullptr, 0,
+                        KEY_READ | KEY_WRITE, nullptr, &k, nullptr) == ERROR_SUCCESS) {
+      DWORD v = 0, len = sizeof(v);
+      if (RegQueryValueExW(k, L"SoftwareSASGeneration", nullptr, nullptr, (BYTE*)&v, &len) != ERROR_SUCCESS || v == 0) {
+        v = 1;
+        RegSetValueExW(k, L"SoftwareSASGeneration", 0, REG_DWORD, (const BYTE*)&v, sizeof(v));
+      }
+      RegCloseKey(k);
+    }
+  }
+  SECURITY_DESCRIPTOR sasSd;
+  InitializeSecurityDescriptor(&sasSd, SECURITY_DESCRIPTOR_REVISION);
+  SetSecurityDescriptorDacl(&sasSd, TRUE, nullptr, FALSE);
+  SECURITY_ATTRIBUTES sasSa{sizeof(sasSa), &sasSd, FALSE};
+  HANDLE sasEvent = CreateEventW(&sasSa, FALSE, FALSE, L"Global\\LuniRemoteDeskSAS");
   HANDLE child = nullptr;
   DWORD childSession = 0xFFFFFFFF;
   ULONGLONG spawnedAt = 0;
@@ -262,8 +281,15 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
       childSession = session;
       spawnedAt = GetTickCount64();
     }
-    HANDLE waits[2] = {g_stop, g_wake};
-    if (WaitForMultipleObjects(2, waits, FALSE, 1000) == WAIT_OBJECT_0) break;
+    HANDLE waits[3] = {g_stop, g_wake, sasEvent};
+    const DWORD w = WaitForMultipleObjects(sasEvent ? 3 : 2, waits, FALSE, 1000);
+    if (w == WAIT_OBJECT_0) break;
+    if (w == WAIT_OBJECT_0 + 2) {
+      if (HMODULE sas = LoadLibraryW(L"sas.dll")) {
+        if (auto fn = (void(WINAPI*)(BOOL))GetProcAddress(sas, "SendSAS")) fn(FALSE);
+        FreeLibrary(sas);
+      }
+    }
   }
   if (child) {
     StopHost(child);

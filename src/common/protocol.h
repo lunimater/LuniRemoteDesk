@@ -207,6 +207,8 @@ enum class ControlKind : uint8_t {
   BitrateInfo = 10,        // host -> client: value1 = current target kbps, value2 = width<<16 | height
   CodecFallback = 12,      // client -> host: "I can't decode AV1 on this PC, send H.265/H.264 instead"
   SelectDisplay = 13,      // client -> host: value1 = index of the host monitor to show
+  SendSas = 14,            // client -> host: press Ctrl+Alt+Del on the host
+  RestartHost = 15,        // client -> host: restart the host PC
   KeepAlive = 11,          // host -> client while the guest is silent: "still here, session kept"
 };
 

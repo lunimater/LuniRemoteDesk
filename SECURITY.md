@@ -34,6 +34,10 @@ screen. Please read this before hosting.
   local networks.
 - The app runs as administrator, and the optional background service runs as SYSTEM, because Windows
   requires that for controlling the login screen and UAC prompts. A bug in the host is therefore serious.
+- Installing the background service (Start with Windows) sets a Windows policy that lets services send
+  Ctrl+Alt+Del (`SoftwareSASGeneration` = 1), so that a guest can reach the sign-in screen. Uninstalling does
+  not change it back.
+- A connected guest can restart the host unless "Remote restart" is switched off under Hosting > Privacy.
 - Releases are not code-signed. The in-app GitHub update downloads over HTTPS from github.com only and
   checks that the file is a LuniRemoteDesk build, but it cannot verify who built it. Only point it at a
   repository you trust.

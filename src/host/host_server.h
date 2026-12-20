@@ -129,6 +129,9 @@ class HostServer {
   uint32_t lastInputSeq_ = 0;
   int fps_ = 60, maxKbps_ = 50000;
   bool hevc_ = true;
+  void History(const std::string& line);  // appends to sessions.log next to the host settings
+  uint64_t sessionStartedUs_ = 0;
+  std::string historyWho_;
   // Device approval: besides the password, a device must be on the host's approved list.
   // A device is identified by its address, which on a tailnet belongs to exactly one device.
   bool DeviceApproved(const std::string& ip, const std::string& name);

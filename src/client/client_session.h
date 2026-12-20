@@ -137,6 +137,8 @@ class ClientSession {
   int HostDisplays() const { return hostDisplays_; }   // monitors on the host the guest may switch between
   int HostDisplay() const { return hostDisplay_; }
   void SelectDisplay(int index);
+  void SendCtrlAltDel() { SendControl(ControlKind::SendSas); }
+  void RestartHost() { SendControl(ControlKind::RestartHost); }
 
  private:
   void NetLoop();

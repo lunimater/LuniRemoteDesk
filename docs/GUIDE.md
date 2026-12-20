@@ -92,6 +92,8 @@ Touch the middle of the top edge of the picture to get a small toolbar, or use t
 | Ctrl+Shift+R | Game mouse on or off (normally automatic) |
 | Ctrl+Shift+D | Next monitor of the host (when it has more than one) |
 | Ctrl+Shift+S | Performance overlay |
+| Ctrl+Shift+P | Save a picture of the remote screen (Pictures > LuniRemoteDesk) |
+| Ctrl+Shift+Del | Ctrl+Alt+Del on the host |
 | Ctrl+Shift+Q | Disconnect |
 
 Other things that work without setup: copy and paste between the two PCs, dragging a file onto the window

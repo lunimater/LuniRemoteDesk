@@ -25,4 +25,8 @@ int WakeThroughPeers(const std::vector<std::string>& relayIps, const std::vector
 // Asks each one over the network; takes about a second at most.
 std::vector<std::string> FindHosts(const std::vector<std::string>& ips, int startPort);
 
+// Measures the way to a LuniRemoteDesk host (0.9.8 or newer): 20 small packets, how many
+// come back and how fast. Returns one line for the user, e.g. "12 ms, no loss, direct: ...".
+std::string TestConnection(const std::string& ip, int startPort);
+
 }  // namespace td
