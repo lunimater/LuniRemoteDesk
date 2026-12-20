@@ -183,6 +183,7 @@ class ClientSession {
   std::atomic<bool> stream10_{false}, tenBitDropped_{false};
   uint64_t behindTimes_[3] = {0, 0, 0};
   uint64_t behindSentUs_ = 0;
+  std::atomic<uint64_t> decReadyUs_{~0ull >> 1};  // far future until the first decoder exists
   std::mutex rumbleMu_;
   struct Rumble { bool pending = false; uint8_t large = 0, small = 0; } rumble_[4];
   std::atomic<ClientState> state_{ClientState::Idle};

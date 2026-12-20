@@ -28,6 +28,9 @@ struct Release {
 // Newest first. Add a block here with every release.
 const std::vector<Release>& Releases() {
   static const std::vector<Release> list = {
+      {"0.9.28", "10-bit stays on",
+       {"Fixed: 0.9.27 switched 10-bit colour off in the first second of every session, mistaking the normal start-up moment for a slow PC. It is now only switched off when the PC really falls behind during the session.",
+        "Install on both PCs (the fix is on the connecting side)."}},
       {"0.9.27", "Picture no longer pulses blurry",
        {"Fixed: with 10-bit colour on a 4K screen the receiving PC could not keep up, so the picture went blurry and sharpened again about twice a second. Converting the 10-bit picture is now several times faster.",
         "If a PC still can't keep up with 10-bit, it is switched off for that session by itself, with a short message.",

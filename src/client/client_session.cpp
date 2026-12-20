@@ -825,6 +825,9 @@ void ClientSession::DeliverFrame(std::vector<uint8_t>&& data, bool key, int hevc
     waitingKey_ = true;
     RequestKeyframe();
     const uint64_t now = NowUs();
+    // Frames pile up for a moment while the decoder is being set up (start of a session, change
+    // of codec). That says nothing about its speed, so the first three seconds don't count.
+    if (now - decReadyUs_ < 3'000'000ull) return;
     const int n = ++behind_;
     behindTimes_[n % 3] = now;
     // Three overloads within ten seconds while the picture is 10-bit: this PC can't afford the
@@ -877,6 +880,7 @@ void ClientSession::DecodeLoop() {
         break;
       }
       av1KeyFails = 0;
+      decReadyUs_ = NowUs();
       decNameLen = 0;
       stream10_ = false;
       decHevc = ef.codec;
