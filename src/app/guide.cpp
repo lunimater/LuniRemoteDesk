@@ -28,6 +28,8 @@ struct Release {
 // Newest first. Add a block here with every release.
 const std::vector<Release>& Releases() {
   static const std::vector<Release> list = {
+      {"0.9.27", "10-bit shown in the statistics",
+       {"The statistics overlay and the self-test now say when the picture is really arriving in 10-bit. In 0.9.26 the picture was 10-bit but the label still read as 8-bit."}},
       {"0.9.26", "10-bit colour, allowed apps, UPnP",
        {"Allowed apps (Hosting > Privacy): list the programs a guest may control. With it on, their keyboard and mouse only work in those programs; they still see the screen but can't click or type anywhere else. If they try, they get a short message saying why.",
         "Direct connection (UPnP) on the Tailscale page: asks your router to send Tailscale's port to this PC, so connections go direct instead of through a relay (less delay, higher quality). Only Tailscale's own port is opened. Needs UPnP switched on in the router; the page shows whether it worked.",
