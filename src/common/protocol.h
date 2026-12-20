@@ -132,7 +132,7 @@ struct MicHeader {
   uint32_t seq;
 };
 
-enum class RejectReason : uint8_t { BadPassword = 1, Busy = 2, NotTailnet = 3, Disabled = 4, Version = 5, Locked = 6 };
+enum class RejectReason : uint8_t { BadPassword = 1, Busy = 2, NotTailnet = 3, Disabled = 4, Version = 5, Locked = 6, NotApproved = 7 };
 
 struct RejectMsg {
   uint8_t reason;
@@ -206,6 +206,7 @@ enum class ControlKind : uint8_t {
   GamepadUnavailable = 9,  // host -> client: ViGEmBus driver missing on the host
   BitrateInfo = 10,        // host -> client: value1 = current target kbps, value2 = width<<16 | height
   CodecFallback = 12,      // client -> host: "I can't decode AV1 on this PC, send H.265/H.264 instead"
+  SelectDisplay = 13,      // client -> host: value1 = index of the host monitor to show
   KeepAlive = 11,          // host -> client while the guest is silent: "still here, session kept"
 };
 

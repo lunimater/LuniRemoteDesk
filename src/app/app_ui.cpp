@@ -848,6 +848,76 @@ void App::DrawHostSettings() {
     ui::EndRows();
     if (!hostMsg_.empty()) ui::TextColored(hostMsgOk_ ? P.good : P.bad, "%s", hostMsg_.c_str());
     ui::EndCard();
+
+    // ---- Devices: who may connect besides knowing the password ----
+    static uint64_t devicesLoadedUs = 0;
+    if (NowUs() - devicesLoadedUs > 2'000'000ull) {  // the host adds requests to the same file
+      devicesLoadedUs = NowUs();
+      hostCfg_.Load(hostCfg_.Path(), kHostDefaults);
+    }
+    using DevList = std::vector<std::pair<std::string, std::string>>;
+    auto parse = [](const std::string& s) {
+      DevList out;
+      size_t pos = 0;
+      while (pos < s.size()) {
+        size_t end = s.find(';', pos);
+        if (end == std::string::npos) end = s.size();
+        const std::string item = s.substr(pos, end - pos);
+        const size_t bar = item.find('|');
+        if (!item.empty()) out.push_back({item.substr(0, bar), bar == std::string::npos ? "" : item.substr(bar + 1)});
+        pos = end + 1;
+      }
+      return out;
+    };
+    auto join = [](const DevList& v) {
+      std::string out;
+      for (auto& d : v) out += (out.empty() ? "" : ";") + d.first + "|" + d.second;
+      return out;
+    };
+    DevList approved = parse(hostCfg_.Get("approved_devices")), pending = parse(hostCfg_.Get("pending_devices"));
+    auto save = [&] {
+      hostCfg_.Set("approved_devices", join(approved));
+      hostCfg_.Set("pending_devices", join(pending));
+      hostCfg_.Save();
+    };
+    ui::BeginCard("devices", ICON_MONITOR, "Devices",
+                  "With approval on, knowing the password is not enough: each device also has to be allowed here once. "
+                  "The first device to connect is allowed automatically. A new one makes a question appear on this "
+                  "PC's screen, and shows up below.");
+    ui::BeginRows("devices");
+    ui::Row("Approve new devices", "Turn off to let any device on your tailnet connect with just the password.",
+            [&] { cfgui::Toggle(hostCfg_, "require_approval", true); });
+    ui::EndRows();
+    int act = -1;
+    bool actPending = false, allow = false;
+    for (size_t i = 0; i < pending.size(); ++i) {
+      ImGui::PushID((int)i);
+      ui::TextColored(P.warn, ICON_TRIANGLE_ALERT "  %s  (%s) wants to connect", pending[i].second.empty() ? "A device" : pending[i].second.c_str(),
+                      pending[i].first.c_str());
+      ImGui::SameLine();
+      if (ui::Button("Allow", ui::Btn::Primary)) { act = (int)i; actPending = true; allow = true; }
+      ImGui::SameLine();
+      if (ui::Button("Refuse")) { act = (int)i; actPending = true; }
+      ImGui::PopID();
+    }
+    if (approved.empty()) ui::TextMuted("No device has connected yet. The first one will be allowed automatically.");
+    for (size_t i = 0; i < approved.size(); ++i) {
+      ImGui::PushID(1000 + (int)i);
+      ImGui::Text(ICON_CIRCLE_CHECK "  %s  (%s)", approved[i].second.empty() ? "Device" : approved[i].second.c_str(), approved[i].first.c_str());
+      ImGui::SameLine();
+      if (ui::Button("Remove")) act = (int)i;
+      ImGui::PopID();
+    }
+    if (act >= 0) {
+      if (actPending) {
+        if (allow) approved.push_back(pending[act]);
+        pending.erase(pending.begin() + act);
+      } else {
+        approved.erase(approved.begin() + act);
+      }
+      save();
+    }
+    ui::EndCard();
   } else if (hostTab_ == 2) {
     ui::BeginCard("video", ICON_MONITOR_PLAY, "Video");
     ui::BeginRows("video");
@@ -1547,6 +1617,16 @@ void App::DrawOverlay() {
   ImGui::BeginDisabled(!client_.HostAllowsFiles());
   if (ui::Button(ICON_UPLOAD "  Send file")) PickAndSendFile();
   ImGui::EndDisabled();
+  if (client_.HostDisplays() > 1) {
+    // The host has several monitors: pick which one to see (Ctrl+Shift+D steps through them).
+    ImGui::SameLine();
+    for (int i = 0; i < client_.HostDisplays() && i < 6; ++i) {
+      if (i) ImGui::SameLine(0, S(4));
+      char label[48];
+      snprintf(label, sizeof(label), ICON_MONITOR "  %d", i + 1);
+      if (ui::Button(label, client_.HostDisplay() == i ? ui::Btn::Primary : ui::Btn::Secondary)) client_.SelectDisplay(i);
+    }
+  }
   ImGui::SameLine();
   if (ui::Button(ICON_LOG_OUT "  Disconnect", ui::Btn::Danger)) Disconnect();
   if (micOn) {

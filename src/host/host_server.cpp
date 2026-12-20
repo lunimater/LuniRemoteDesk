@@ -1,5 +1,7 @@
 #include "host_server.h"
 
+#include <wtsapi32.h>
+
 #include <objbase.h>
 
 #include <mmsystem.h>
@@ -127,6 +129,10 @@ bool HostServer::BeginWebSession(WebSession* ws, int maxW, int maxH, int fps, st
   std::lock_guard<std::recursive_mutex> lk(sessionMu_);
   if (!cfg_.GetBool("web_access", false)) {
     *why = "Web access is turned off on this PC.";
+    return false;
+  }
+  if (!ws->deviceIp.empty() && !DeviceApproved(ws->deviceIp, ws->name)) {
+    *why = "This device is not approved on the host yet. Approve it on the host PC (Hosting > Security > Devices), then try again.";
     return false;
   }
   if (streaming_) {
@@ -399,10 +405,111 @@ void HostServer::HandleAuth(const Endpoint& from, const uint8_t* p, size_t n) {
     return;
   }
   failures_.erase(from.HostOrderIp());
+  {
+    const std::string full = from.ToString();
+    if (!DeviceApproved(full.substr(0, full.find(':')), std::string(pending_.clientName, strnlen(pending_.clientName, 64)))) {
+      pending_.valid = false;
+      Reject(from, RejectReason::NotApproved,
+             "This device is not approved. Allow it on the host (Hosting > Security > Devices) and reconnect.");  // must fit RejectMsg::text (95 characters)
+      return;
+    }
+  }
   memcpy(sessionClientProof_, a.proof, 32);
   // The same device reconnecting after a dropout replaces its old session; no need to lock the PC for that.
   if (streaming_) EndSession("the guest reconnected", ControlKind::Bye, false);
   StartSession(from, a);
+}
+
+// ---- device approval ----
+// host.ini:  approved_devices = ip|name;ip|name     pending_devices = ip|name;...
+// (written here and by the app's Hosting > Security page; both go through the same file)
+static std::vector<std::pair<std::string, std::string>> ParseDevices(const std::string& s) {
+  std::vector<std::pair<std::string, std::string>> out;
+  size_t pos = 0;
+  while (pos < s.size()) {
+    size_t end = s.find(';', pos);
+    if (end == std::string::npos) end = s.size();
+    const std::string item = s.substr(pos, end - pos);
+    const size_t bar = item.find('|');
+    if (!item.empty()) out.push_back({item.substr(0, bar), bar == std::string::npos ? "" : item.substr(bar + 1)});
+    pos = end + 1;
+  }
+  return out;
+}
+
+static std::string JoinDevices(const std::vector<std::pair<std::string, std::string>>& v) {
+  std::string out;
+  for (auto& d : v) {
+    std::string name = d.second;
+    for (char& ch : name)
+      if (ch == ';' || ch == '|' || ch == '\n' || ch == '\r') ch = ' ';
+    out += (out.empty() ? "" : ";") + d.first + "|" + name;
+  }
+  return out;
+}
+
+static std::atomic<bool> gAsking{false};  // one question on screen at a time
+
+bool HostServer::DeviceApproved(const std::string& ip, const std::string& name) {
+  cfg_.Load(cfg_.Path(), kHostDefaults);  // the list may just have been changed in the app
+  if (!cfg_.GetBool("require_approval", true)) return true;
+  const bool selfTest = cfg_.GetBool("selftest", false);  // the self-test checks this logic over the loopback address
+  if (ip == "127.0.0.1" && !selfTest) return true;  // this PC itself
+  auto approved = ParseDevices(cfg_.Get("approved_devices"));
+  for (auto& d : approved)
+    if (d.first == ip) return true;
+  if (approved.empty()) {
+    // Nothing approved yet: the first device that knows the password is trusted and remembered.
+    // (Also what keeps existing setups working after updating to a version with approval.)
+    approved.push_back({ip, name});
+    cfg_.Set("approved_devices", JoinDevices(approved));
+    cfg_.Save();
+    Log("host: %s (%s) is the first device and was approved automatically", name.c_str(), ip.c_str());
+    return true;
+  }
+  // Remember the request for the app's list, and ask whoever is at the PC (or connected to it).
+  auto pending = ParseDevices(cfg_.Get("pending_devices"));
+  bool known = false;
+  for (auto& d : pending) known |= d.first == ip;
+  if (!known) {
+    pending.push_back({ip, name});
+    if (pending.size() > 8) pending.erase(pending.begin());
+    cfg_.Set("pending_devices", JoinDevices(pending));
+    cfg_.Save();
+  }
+  Log("host: %s (%s) knows the password but is not an approved device; asking", name.c_str(), ip.c_str());
+  if (!selfTest && !gAsking.exchange(true)) {
+    const std::string path = cfg_.Path();
+    std::thread([path, ip, name] {
+      DWORD session = 0, answer = 0;
+      ProcessIdToSessionId(GetCurrentProcessId(), &session);
+      std::wstring title = L"LuniRemoteDesk: new device";
+      std::wstring text = L"\"" + Widen(name) + L"\" (" + Widen(ip) + L") knows the password and wants to connect to this PC.\n\n"
+                          L"Allow this device from now on?\n\nIf you don't recognise it, choose No and change the host password.";
+      const BOOL ok = WTSSendMessageW(WTS_CURRENT_SERVER_HANDLE, session, title.data(), (DWORD)(title.size() * sizeof(wchar_t)),
+                                      text.data(), (DWORD)(text.size() * sizeof(wchar_t)),
+                                      MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND | MB_TOPMOST, 120, &answer, TRUE);
+      if (ok && (answer == IDYES || answer == IDNO)) {
+        Config cfg;
+        cfg.Load(path, kHostDefaults);
+        auto pend = ParseDevices(cfg.Get("pending_devices"));
+        for (size_t i = 0; i < pend.size(); ++i)
+          if (pend[i].first == ip) { pend.erase(pend.begin() + i); break; }
+        cfg.Set("pending_devices", JoinDevices(pend));
+        if (answer == IDYES) {
+          auto appr = ParseDevices(cfg.Get("approved_devices"));
+          bool have = false;
+          for (auto& d : appr) have |= d.first == ip;
+          if (!have) appr.push_back({ip, name});
+          cfg.Set("approved_devices", JoinDevices(appr));
+        }
+        cfg.Save();
+        Log("host: %s (%s) was %s at this PC", name.c_str(), ip.c_str(), answer == IDYES ? "approved" : "refused");
+      }
+      gAsking = false;
+    }).detach();  // uses nothing of this object, so it may outlive a host restart
+  }
+  return false;
 }
 
 void HostServer::StartSession(const Endpoint& from, const AuthMsg& auth) {
@@ -513,6 +620,8 @@ void HostServer::BeginCommon() {
     if (mic_.Start(cfg_.Get("mic_device", "auto")) && cfg_.GetBool("mic_set_default", true))
       micAs_ = defaultMic_.Apply(mic_.Device());
     std::string info = "mac=" + MacsToString(LocalMacs()) + "\n";
+    info += "displays=" + std::to_string(cfg_.GetBool("allow_display_switch", true) ? (int)DxgiCapture::EnumerateDisplays().size() : 1) +
+            "\ndisplay=" + std::to_string(cfg_.GetInt("display", 0)) + "\n";
     info += std::string("files=") + (cfg_.GetBool("file_transfer", true) ? "1" : "0") + "\n";
     info += std::string("clipboard=") + (cfg_.GetBool("clipboard_sync", true) ? "1" : "0") + "\n";
     info += "mic=" + mic_.Device() + "\n";
@@ -776,6 +885,12 @@ void HostServer::HandleControl(const ControlMsg& m) {
     case ControlKind::RequestKeyframe:
       keyRequested_ = true;
       break;
+    case ControlKind::SelectDisplay:
+      if (!web_ && cfg_.GetBool("allow_display_switch", true) && sessionDisplay_.empty()) {
+        displayIndex_ = (int)m.value1;
+        Log("host: the guest switched to monitor %d", (int)m.value1 + 1);
+      }
+      break;
     case ControlKind::CodecFallback:
       if (av1_) {
         Log("host: the guest's PC cannot decode AV1; switching to %s", hevc_ ? "H.265" : "H.264");
@@ -909,7 +1024,8 @@ void HostServer::VideoLoop() {
   DxgiCapture cap;
   GpuScaler scaler;
   VideoEncoder enc;
-  const int display = cfg_.GetInt("display", 0);
+  int display = cfg_.GetInt("display", 0);
+  displayIndex_ = -1;
   const bool constantFps = cfg_.GetBool("constant_fps", false);
   const auto quality = cfg_.Get("quality", "balanced");
   const uint64_t interval = 1'000'000ull / fps_;
@@ -1028,6 +1144,11 @@ void HostServer::VideoLoop() {
       }
     }
 
+    if (const int want = displayIndex_.load(); want >= 0 && want != display) {
+      display = want;  // the guest picked another monitor
+      needInit = true;
+      keyRequested_ = true;
+    }
     if (needInit) {
       enc.Shutdown();
       scaler.Shutdown();

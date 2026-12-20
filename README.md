@@ -131,6 +131,7 @@ To make a new version: bump `src/version.h`, the manifest and `CMakeLists.txt`, 
 | Ctrl+Shift+F | Fullscreen |
 | Ctrl+Shift+I | Immersive mode |
 | Ctrl+Shift+R | Game mouse (relative) on/off |
+| Ctrl+Shift+D | Next host monitor |
 | Ctrl+Shift+S | Performance overlay |
 | Ctrl+Shift+Q | Disconnect |
 

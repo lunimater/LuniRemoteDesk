@@ -142,6 +142,12 @@ std::string ClientSession::HostMicDevice() {
   std::lock_guard<std::mutex> lk(infoMu_);
   return hostMic_;
 }
+void ClientSession::SelectDisplay(int index) {
+  if (index < 0 || index >= hostDisplays_) return;
+  hostDisplay_ = index;
+  SendControl(ControlKind::SelectDisplay, (uint32_t)index);
+}
+
 bool ClientSession::HostAllowsFiles() {
   std::lock_guard<std::mutex> lk(infoMu_);
   return hostFiles_;
@@ -176,6 +182,8 @@ void ClientSession::HandleReliable(uint8_t type, std::vector<uint8_t>& data) {
           else if (k == "micas") hostMicAs_ = v;
           else if (k == "micrx") hostMicRx_ = v == "1";
           else if (k == "files") hostFiles_ = v == "1";
+          else if (k == "displays") hostDisplays_ = std::max(1, atoi(v.c_str()));
+          else if (k == "display") hostDisplay_ = atoi(v.c_str());
           else if (k == "xfer" && atoi(v.c_str()) > 0) rel_.SetRateLimit((size_t)atoi(v.c_str()) * 125000);
         }
         pos = end + 1;

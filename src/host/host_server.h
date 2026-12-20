@@ -129,6 +129,10 @@ class HostServer {
   uint32_t lastInputSeq_ = 0;
   int fps_ = 60, maxKbps_ = 50000;
   bool hevc_ = true;
+  // Device approval: besides the password, a device must be on the host's approved list.
+  // A device is identified by its address, which on a tailnet belongs to exactly one device.
+  bool DeviceApproved(const std::string& ip, const std::string& name);
+  std::atomic<int> displayIndex_{-1};  // monitor picked by the guest for this session (-1: the host's setting)
   std::atomic<bool> av1_{false}, encoderReset_{false};
   AudioCodec audioCodec_ = AudioCodec::Opus;
   std::atomic<int> targetKbps_{20000};

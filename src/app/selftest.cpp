@@ -32,13 +32,14 @@ struct Case {
   bool chroma444;
   int dropPermille;
   bool optional;  // not every PC has this hardware: "not available" instead of "failed"
+  int approval = 0;  // 1: empty device list, must be let in and remembered; 2: another device is approved, must be refused
 };
 
 struct Outcome {
   bool hostStarted = false, connected = false;
   int frames = 0;
   ClientStats stats;
-  std::string encoder, message;
+  std::string encoder, message, approvedList;
   int targetKbps = 0;
 };
 
@@ -71,6 +72,11 @@ Outcome RunCase(const Case& c, const std::string& dir, uint32_t eventType) {
     cfg.Set("allow_444", "1");
     cfg.Set("allow_av1", "1");
     cfg.Set("encoder", c.vendor);
+    if (c.approval) {
+      cfg.Set("selftest", "1");
+      cfg.Set("require_approval", "1");
+      cfg.Set("approved_devices", c.approval == 2 ? "100.64.0.99|another-pc" : "");
+    }
     HostServer::SetPassword(cfg, password);
     cfg.Save();
   }
@@ -123,6 +129,11 @@ Outcome RunCase(const Case& c, const std::string& dir, uint32_t eventType) {
   }
   o.stats = client.Stats();
   o.encoder = host.Status().encoder;
+  if (c.approval) {
+    Config after;
+    after.Load(cfgPath, kHostDefaults);
+    o.approvedList = after.Get("approved_devices");
+  }
   o.targetKbps = host.Status().targetKbps;
   if (!o.connected) o.message = client.Message().empty() ? "no connection within 12 seconds" : client.Message();
   if (c.dropPermille) o.frames -= framesAtDrop;  // judge the loss cases on the lossy part only
@@ -169,6 +180,8 @@ int RunSelfTest() {
       {"Software encoder", "software", false, false, false, 0, false},
       {"AV1", "auto", true, true, false, 0, true},
       {"Sharp text 4:4:4", "auto", false, false, true, 0, true},
+      {"Device approval: first device", "auto", true, false, false, 0, false, 1},
+      {"Device approval: unknown device", "auto", true, false, false, 0, false, 2},
       {"3% of packets lost", "auto", true, false, false, 30, false},
       {"10% of packets lost", "auto", true, false, false, 100, false},
   };
@@ -186,7 +199,16 @@ int RunSelfTest() {
     if (c.av1) wanted = enc.find("av1") != std::string::npos && o.stats.decoder.find("AV1") != std::string::npos;
     const bool flowing = o.connected && o.frames >= 60;  // about a second's worth over the five measured
     const char* verdict;
-    if (flowing && wanted) { verdict = "PASS"; ++passed; }
+    if (c.approval == 1) {
+      const bool ok = flowing && o.approvedList.find("127.0.0.1") != std::string::npos;
+      verdict = ok ? "PASS" : "FAIL";
+      ++(ok ? passed : failed);
+    } else if (c.approval == 2) {
+      const bool ok = !o.connected && o.message.find("not approved") != std::string::npos &&
+                      o.approvedList.find("127.0.0.1") == std::string::npos;
+      verdict = ok ? "PASS (refused, as it should be)" : "FAIL";
+      ++(ok ? passed : failed);
+    } else if (flowing && wanted) { verdict = "PASS"; ++passed; }
     else if (c.optional && !wanted && (flowing || !o.connected)) { verdict = "NOT AVAILABLE on this PC"; ++unavailable; }
     else { verdict = "FAIL"; ++failed; }
     char line[700];

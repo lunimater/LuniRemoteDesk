@@ -40,6 +40,10 @@ bandwidth_mbps=50
 quality=balanced
 # Allow H.265 when the client asks for it (falls back to H.264).
 allow_hevc=1
+# A new device needs approval on this PC in addition to the password (the first one is approved automatically).
+require_approval=1
+# Let the guest switch between this PC's monitors during a session.
+allow_display_switch=1
 # Allow AV1 when the client asks for it (needs a recent GPU; falls back to H.265).
 allow_av1=1
 # Video encoder: auto | nvidia | amd | intel | software

@@ -33,6 +33,7 @@ class WebSession {
   void Close();
   bool NeedsKeyframe() { return needKey_.exchange(false); }
   std::string name;
+  std::string deviceIp;  // the browser's tailnet address as reported by tailscale serve ("" when opened on this PC)
 
  private:
   friend class WebServer;
@@ -65,7 +66,7 @@ class WebServer {
  private:
   void AcceptLoop();
   void Handle(SOCKET s);
-  void HandleWebSocket(SOCKET s, const std::string& key);
+  void HandleWebSocket(SOCKET s, const std::string& key, const std::string& deviceIp);
   HostServer* host_ = nullptr;
   SOCKET listen_ = INVALID_SOCKET;
   uint16_t port_ = 0;

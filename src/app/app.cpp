@@ -466,6 +466,13 @@ void App::HandleEvent(const SDL_Event& e) {
       switch (e.key.keysym.sym) {
         case SDLK_m: SetOverlay(!overlay_); return;
         case SDLK_q: Disconnect(); return;
+        case SDLK_d:  // next monitor of the host
+          if (client_.HostDisplays() > 1) {
+            const int next = (client_.HostDisplay() + 1) % client_.HostDisplays();
+            client_.SelectDisplay(next);
+            Toast("Host monitor " + std::to_string(next + 1) + " of " + std::to_string(client_.HostDisplays()), 2000);
+          }
+          return;
         case SDLK_f: SetFullscreen(!fullscreen_); return;
         case SDLK_i: SetImmersive(!immersive_); return;
         case SDLK_r:

@@ -317,7 +317,11 @@ void WebServer::Handle(SOCKET s) {
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tmo, sizeof(tmo));
     BOOL nd = TRUE;
     setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&nd, sizeof(nd));
-    HandleWebSocket(s, key);
+    // tailscale serve passes on who is asking; that address identifies the device for approval.
+    std::string fwd = HeaderValue(req, "X-Forwarded-For");
+    fwd = fwd.substr(0, fwd.find(','));
+    while (!fwd.empty() && fwd.back() == ' ') fwd.pop_back();
+    HandleWebSocket(s, key, fwd);
     return;
   }
 
@@ -345,7 +349,7 @@ void WebServer::Handle(SOCKET s) {
   }
 }
 
-void WebServer::HandleWebSocket(SOCKET s, const std::string& key) {
+void WebServer::HandleWebSocket(SOCKET s, const std::string& key, const std::string& deviceIp) {
   uint8_t sha[20];
   if (!Sha1(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11", sha)) return;
   std::string resp = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
@@ -353,6 +357,7 @@ void WebServer::HandleWebSocket(SOCKET s, const std::string& key) {
   if (!SendAll(s, resp.data(), resp.size())) return;
 
   WebSession ws(s);
+  ws.deviceIp = deviceIp;
   uint8_t hostNonce[32];
   auto sendChallenge = [&] {
     RandomBytes(hostNonce, 32);

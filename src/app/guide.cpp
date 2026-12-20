@@ -28,6 +28,11 @@ struct Release {
 // Newest first. Add a block here with every release.
 const std::vector<Release>& Releases() {
   static const std::vector<Release> list = {
+      {"0.9.17", "Device approval and monitor switching",
+       {"Device approval (Hosting > Security > Devices): knowing the password is no longer enough. Each device has to be allowed on the host once. The first device that connects is allowed automatically, so existing setups keep working.",
+        "When a new device tries to connect, a question appears on the host's screen (you also see it if you are connected remotely from an approved device), and the request is listed under Devices with Allow and Refuse. Approved devices can be removed there. Phones using web access are covered too.",
+        "Monitor switching: if the host has more than one monitor, the session menu (Ctrl+Shift+M) shows a button per monitor, and Ctrl+Shift+D steps to the next one. Hosting has a switch to disallow it.",
+        "Install on both PCs. An older client can still connect to a 0.9.17 host once its device is approved."}},
       {"0.9.16", "Illustrated guide and a layout fix",
        {"There is now an illustrated guide on GitHub (docs/GUIDE.md) that walks through setup, connecting, settings, phone access and updates.",
         "Fixed the password fields under Hosting > Security, and a few buttons elsewhere, being squeezed so narrow that their text was cut off.",

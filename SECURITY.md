@@ -14,6 +14,10 @@ screen. Please read this before hosting.
   accepted only once (replays are dropped).
 - **Phone/web access** listens on this PC only (127.0.0.1) and is published to your tailnet through
   `tailscale serve`, which adds HTTPS. Other websites cannot open its control connection.
+- **Device approval.** Besides the password, a device has to be approved on the host once (the first device
+  to connect is approved automatically). Devices are recognised by their Tailscale address, which Tailscale
+  ties to one device. With "Tailscale only" turned off this protection is much weaker, because other
+  addresses can be faked more easily.
 - **Settings.** The host stores a key derived from the password, not the password. The host settings file
   is readable only by SYSTEM, administrators and its owner.
 - **What a guest can do** is switchable on the host: clipboard, file transfer (into Downloads only),
@@ -22,8 +26,7 @@ screen. Please read this before hosting.
 ## Known limits
 
 - This is a custom protocol written for this project. **It has not had an independent security review.**
-- The password is the only secret. There is no per-device approval and no two-factor step. Use a long,
-  unique password.
+- There is no two-factor step. Use a long, unique password, and keep device approval on.
 - Someone who can record the login exchange can try passwords against it offline, and the session key
   depends on the password (no forward secrecy). Inside Tailscale nobody else sees that traffic; this matters
   if you turn "Tailscale only" off.

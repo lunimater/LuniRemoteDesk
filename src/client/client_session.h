@@ -134,6 +134,9 @@ class ClientSession {
   // The host confirmed that our microphone packets arrive.
   bool HostHearsMic() const { return hostMicRx_; }
   bool HostAllowsFiles();
+  int HostDisplays() const { return hostDisplays_; }   // monitors on the host the guest may switch between
+  int HostDisplay() const { return hostDisplay_; }
+  void SelectDisplay(int index);
 
  private:
   void NetLoop();
@@ -193,6 +196,7 @@ class ClientSession {
   std::string hostMacs_, hostMic_, hostMicAs_;
   std::atomic<bool> hostMicRx_{false};
   bool hostFiles_ = false;
+  std::atomic<int> hostDisplays_{1}, hostDisplay_{0};
   std::thread files_;
   std::mutex fileMu_;
   std::condition_variable fileCv_;

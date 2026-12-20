@@ -46,6 +46,10 @@ On the **host** PC:
    **Computers > Tailscale** tab says what is missing and opens the sign-in page.
 2. **Set a password.** Go to **Hosting > Security**, type a password of at least 8 characters twice and press
    **Set password**. Hosting starts by itself once a password exists. Leave **Tailscale only** switched on.
+   The same page lists **Devices**: the first device that connects is allowed automatically, and every new one
+   after that has to be allowed here (a question also pops up on the host's screen).
+![Hosting > Security: password, Tailscale only and devices](images/hosting-security.png)
+
 3. **Start with Windows (recommended).** On the **Hosting** page, turn on **Start with Windows**. The host then
    runs as a background service from the moment the PC boots, so you can reach the login screen after a
    restart and sign in remotely.
@@ -86,11 +90,12 @@ Touch the middle of the top edge of the picture to get a small toolbar, or use t
 | Ctrl+Shift+F | Fullscreen |
 | Ctrl+Shift+I | Immersive mode: Alt+Tab, the Windows key and Alt+F4 go to the host |
 | Ctrl+Shift+R | Game mouse on or off (normally automatic) |
+| Ctrl+Shift+D | Next monitor of the host (when it has more than one) |
 | Ctrl+Shift+S | Performance overlay |
 | Ctrl+Shift+Q | Disconnect |
 
-Other things that work without setup: copy and paste between the two PCs, the toolbar's send-file button
-(the file lands in the host's Downloads folder), and controllers (the host needs the free
+Other things that work without setup: copy and paste between the two PCs, dragging a file onto the window
+(or the toolbar's send-file button) to put it in the host's Downloads folder, and controllers (the host needs the free
 [ViGEmBus](https://github.com/nefarius/ViGEmBus) driver for those).
 
 If the connection gets shaky, a small icon appears and the picture pauses; the session reconnects by itself
