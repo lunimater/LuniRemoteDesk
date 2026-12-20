@@ -39,6 +39,7 @@ struct ClientOptions {
   int screenWidth = 0, screenHeight = 0, screenHz = 0;  // this PC's screen
   bool matchResolution = false;  // ask the host to switch its display to our screen mode
   bool chroma444 = false;        // ask for full-resolution colour (sharper text)
+  bool tenBit = false;           // ask for 10-bit colour (smoother gradients)
 };
 
 // The host's mouse cursor image (straight-alpha BGRA).
@@ -108,6 +109,8 @@ class ClientSession {
     return true;
   }
   bool GamepadUnavailable() const { return gamepadUnavailable_; }
+  // Counts the host's "that window isn't an allowed app" notes.
+  int AppLimitNotes() const { return appLimitNotes_; }
   // Latest rumble request from the host for pad `index` (consumed on read).
   bool TakeRumble(int index, uint8_t& large, uint8_t& small);
   uint16_t HostPort() const { return hostPort_; }
@@ -172,6 +175,7 @@ class ClientSession {
   std::atomic<bool> cursorHidden_{false};
   std::atomic<uint64_t> cursorPos_{0};
   std::atomic<bool> gamepadUnavailable_{false};
+  std::atomic<int> appLimitNotes_{0};
   std::mutex rumbleMu_;
   struct Rumble { bool pending = false; uint8_t large = 0, small = 0; } rumble_[4];
   std::atomic<ClientState> state_{ClientState::Idle};

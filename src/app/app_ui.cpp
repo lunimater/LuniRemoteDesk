@@ -24,6 +24,9 @@ extern "C" {
 #include "selftest.h"
 #include "../host/service.h"
 #include "app.h"
+#include "../common/upnp.h"
+#include "../host/app_filter.h"
+#include <commdlg.h>
 #include "startup.h"
 #include "../host/display_mode.h"
 #include "../host/mic_player.h"
@@ -281,6 +284,32 @@ void App::DrawTailscaleTab() {
       ImGui::SameLine();
       if (ui::Button("Cancel", ui::Btn::Secondary, ImVec2(S(140), 0))) ImGui::CloseCurrentPopup();
       ImGui::EndPopup();
+    }
+    ui::EndCard();
+    ui::BeginCard("upnp", ICON_NETWORK, "Direct connection (UPnP)",
+                  "When two PCs can't reach each other directly, Tailscale sends everything through a relay, which adds "
+                  "delay and limits the picture quality. With this on, LuniRemoteDesk asks this PC's router to send "
+                  "Tailscale's port straight here, which usually makes the connection direct.");
+    ui::BeginRows("upnprows");
+    ui::Row("Open Tailscale's port on the router", "Only Tailscale's own port is opened, and it only answers devices in "
+            "your tailnet. Needs UPnP switched on in the router. Turn it on at home, on the PC you connect to.", [&] {
+      bool v = hostCfg_.GetBool("upnp", false);
+      if (ui::Toggle("upnp", &v)) {
+        hostCfg_.SetBool("upnp", v);
+        hostCfg_.Save();
+        UpnpSetWanted(v);
+      }
+    });
+    ui::EndRows();
+    if (hostCfg_.GetBool("upnp", false)) {
+      ImGui::Dummy(ImVec2(0, S(4)));
+      const std::string st = UpnpStatus();
+      ui::Chip(UpnpIsOpen() ? "Open" : "Not open", UpnpIsOpen() ? ui::P.good : ui::P.warn);
+      ImGui::SameLine();
+      ImGui::PushTextWrapPos(0);
+      ImGui::TextUnformatted(st.c_str());
+      ImGui::PopTextWrapPos();
+      ui::TextMuted("To see whether a connection is direct or relayed: right-click a PC in Connect and choose Test connection.");
     }
     ui::EndCard();
     return;
@@ -592,6 +621,9 @@ void App::DrawClientSettings() {
     ui::Row("Sharp text (4:4:4 colour)", "Sends colour at full resolution, so small text and thin lines stay crisp. "
             "Needs an NVIDIA GPU on the host, and this PC decodes on its CPU, so it suits desktop work at 60 fps "
             "more than fast games. Applies on next connect.", [&] { cfgui::Toggle(clientCfg_, "sharp_text", false); });
+    ui::Row("10-bit colour", "Smoother skies, shadows and gradients (less banding). Needs an NVIDIA card on the host and H.265 or "
+            "AV1; otherwise the normal 8-bit picture is used. Not combined with Sharp text. Applies on next connect.",
+            [&] { cfgui::Toggle(clientCfg_, "ten_bit", false); });
     ui::Row("Host resolution", "Match switches the host's display to this screen's resolution and refresh rate "
             "while you're connected, then puts it back. If the host's monitor has no such mode, nothing changes.", [&] {
       cfgui::Combo(clientCfg_, "host_resolution", {{"keep", "Keep the host's"}, {"match", "Match this screen"}}, "keep");
@@ -629,7 +661,9 @@ void App::DrawClientSettings() {
     ui::Row("Toolbar while connected", "Touch the middle of the top edge of the stream to show a small toolbar: "
             "microphone, send file, fullscreen, stats, immersive mode, menu and disconnect. It is hidden while "
             "game mouse is active.", [&] { cfgui::Toggle(clientCfg_, "session_bar", true); });
-    ui::Row("Game mouse messages", "Show \"Game mouse on / off\" on screen when the mode changes.",
+    ui::Row("Shortcut messages", "Show a short line such as \"Immersive mode on\" when you use a keyboard shortcut during a session.",
+            [&] { cfgui::Toggle(clientCfg_, "shortcut_notices", true); });
+    ui::Row("Game mouse messages", "Also show \"Game mouse on / off\" when the app switches the mode by itself.",
             [&] { cfgui::Toggle(clientCfg_, "game_mouse_notice", false); });
     ui::Row("Performance overlay", "FPS, bitrate, latency and packet loss in a corner. Ctrl+Shift+S toggles it.",
             [&] { cfgui::Toggle(clientCfg_, "show_stats", false); });
@@ -1013,6 +1047,8 @@ void App::DrawHostSettings() {
                    {"intel", "Intel (Media Foundation)"}, {"software", "Software (no GPU)"}}, "auto");
     });
     ui::Row("H.265 (HEVC)", "Allow H.265 when the guest asks for it.", [&] { cfgui::Toggle(hostCfg_, "allow_hevc", true); });
+    ui::Row("10-bit colour", "Allow 10-bit colour when the guest asks for it (NVIDIA only).",
+            [&] { cfgui::Toggle(hostCfg_, "allow_10bit", true); });
     ui::Row("AV1", "Allow AV1 when the guest asks for it. Needs an NVIDIA RTX 40 or AMD RX 7000 series card or newer; "
             "otherwise H.265 is used.", [&] { cfgui::Toggle(hostCfg_, "allow_av1", true); });
     ui::Row("Constant frame rate", "Keep sending frames when the screen is still. Smoother, but more GPU and network load.",
@@ -1130,6 +1166,84 @@ void App::DrawHostSettings() {
     ui::Row("Block daisy-chaining", "Don't let this PC connect to others while a guest is connected.",
             [&] { cfgui::Toggle(hostCfg_, "block_daisy_chaining", false); });
     ui::EndRows();
+    ui::EndCard();
+    ui::BeginCard("apps", ICON_APP_WINDOW, "Allowed apps",
+                  "Limit what a guest can control. With this on, their keyboard and mouse only work in the programs "
+                  "listed here; they still see the whole screen, but can't click or type anywhere else.");
+    ui::BeginRows("appsrows");
+    ui::Row("Only allow these apps", "Applies from the next connection. Ctrl+Alt+Del from the guest is switched off "
+            "while this is on.", [&] { cfgui::Toggle(hostCfg_, "allowed_apps_on", false); });
+    ui::EndRows();
+    {
+      std::vector<std::string> apps;
+      const std::string list = hostCfg_.Get("allowed_apps");
+      for (size_t a = 0; a < list.size();) {
+        size_t b = list.find('|', a);
+        if (b == std::string::npos) b = list.size();
+        if (b > a) apps.push_back(list.substr(a, b - a));
+        a = b + 1;
+      }
+      auto save = [&] {
+        std::string out;
+        for (const std::string& n : apps) out += (out.empty() ? "" : "|") + n;
+        hostCfg_.Set("allowed_apps", out);
+        hostCfg_.Save();
+      };
+      auto add = [&](std::string name) {
+        for (char& c : name) c = (char)tolower((unsigned char)c);
+        if (name.empty() || name.find('|') != std::string::npos) return;
+        if (std::find(apps.begin(), apps.end(), name) == apps.end()) {
+          apps.push_back(name);
+          save();
+        }
+      };
+      ImGui::Dummy(ImVec2(0, S(4)));
+      if (apps.empty()) {
+        ui::TextMuted(hostCfg_.GetBool("allowed_apps_on", false)
+                          ? "The list is empty, so a guest can't control anything yet. Add a program below."
+                          : "No programs added yet.");
+      }
+      int removeAt = -1;
+      for (size_t i = 0; i < apps.size(); ++i) {
+        ImGui::PushID((int)i);
+        if (ui::IconButton(ICON_X, "Remove")) removeAt = (int)i;
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(apps[i].c_str());
+        ImGui::PopID();
+      }
+      if (removeAt >= 0) {
+        apps.erase(apps.begin() + removeAt);
+        save();
+      }
+      ImGui::Dummy(ImVec2(0, S(4)));
+      if (ui::Button(ICON_PLUS "  Add an open app")) {
+        runningApps_ = AppsWithWindows();
+        ImGui::OpenPopup("openapps");
+      }
+      if (ImGui::BeginPopup("openapps")) {
+        if (runningApps_.empty()) ui::TextMuted("No other program has a window open.");
+        for (const std::string& n : runningApps_)
+          if (ImGui::Selectable(n.c_str())) add(n);
+        ImGui::EndPopup();
+      }
+      ImGui::SameLine();
+      if (ui::Button(ICON_FOLDER "  Browse...")) {
+        wchar_t file[MAX_PATH] = L"";
+        OPENFILENAMEW ofn{};
+        ofn.lStructSize = sizeof(ofn);
+        ofn.hwndOwner = GetActiveWindow();
+        ofn.lpstrFile = file;
+        ofn.nMaxFile = MAX_PATH;
+        ofn.lpstrFilter = L"Programs (*.exe)\0*.exe\0";
+        ofn.lpstrTitle = L"Choose a program guests may control";
+        ofn.Flags = OFN_FILEMUSTEXIST | OFN_EXPLORER | OFN_NOCHANGEDIR;
+        if (GetOpenFileNameW(&ofn)) {
+          const wchar_t* base = wcsrchr(file, L'\\');
+          add(Narrow(base ? base + 1 : file));
+        }
+      }
+    }
     ui::EndCard();
     ui::BeginCard("sharing", ICON_UPLOAD, "Clipboard & files", "What a connected guest may exchange with this PC.");
     ui::BeginRows("sharing");
@@ -1715,6 +1829,8 @@ void App::DrawOverlay() {
   // Things that can't be done with the keyboard from afar.
   if (ui::Button(ICON_KEY_ROUND "  Ctrl+Alt+Del")) {
     client_.SendCtrlAltDel();
+    Log("Ctrl+Alt+Del sent to the host (menu button)");
+    Toast("Ctrl+Alt+Del sent to the host", 2500);
     SetOverlay(false);
   }
   ImGui::SameLine();

@@ -14,6 +14,7 @@
 //   LuniRemoteDesk.exe --add-firewall-rule  Allow incoming UDP for this exe (admin).
 #include <SDL.h>
 #include <windows.h>
+#include <shellapi.h>
 #include <mmsystem.h>
 
 #include <cstring>
@@ -28,6 +29,7 @@
 #include "common/firewall.h"
 #include "common/paths.h"
 #include "common/util.h"
+#include "version.h"
 #include "host/host_server.h"
 #include "host/service.h"
 
@@ -121,6 +123,26 @@ int main(int argc, char** argv) {
       SetForegroundWindow(w);
     }
     return 0;
+  }
+  // This copy runs from its own folder, but LuniRemoteDesk is also installed in Program Files.
+  // Two copies lead to confusion: updates land in one while the background service keeps running
+  // the other. So either bring the installed one up to date, or hand over to it.
+  if (!tray && !td::IsInstalled() && td::InstallRegistered()) {
+    const std::string installed = td::InstalledVersion();
+    if (!installed.empty() && td::CompareVersions(LRD_VERSION_STRING, installed) > 0) {
+      const std::wstring text = L"LuniRemoteDesk " + td::Widen(installed) + L" is installed on this PC, and this copy is newer (" +
+                                td::Widen(LRD_VERSION_STRING) + L").\n\nUpdate the installed one now? (Recommended: the background "
+                                L"host service runs the installed copy.)\n\nNo keeps using this separate copy.";
+      if (MessageBoxW(nullptr, text.c_str(), L"LuniRemoteDesk", MB_ICONQUESTION | MB_YESNO | MB_SETFOREGROUND) == IDYES) {
+        CloseHandle(ui);
+        return td::RunInstall();
+      }
+    } else if (!installed.empty()) {
+      CloseHandle(ui);
+      Sleep(100);
+      ShellExecuteW(nullptr, L"open", td::InstalledExePath().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+      return 0;
+    }
   }
   td::App app;
   app.SetJustUpdated(updated);

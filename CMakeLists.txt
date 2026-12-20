@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(LuniRemoteDesk VERSION 0.9.20 LANGUAGES C CXX)
+project(LuniRemoteDesk VERSION 0.9.26 LANGUAGES C CXX)
 
 if(NOT WIN32)
   message(FATAL_ERROR "LuniRemoteDesk is a Windows application.")
@@ -85,6 +85,8 @@ add_executable(LuniRemoteDesk WIN32
   src/common/reliable.cpp
   src/common/voice.cpp
   src/common/wol.cpp
+  src/common/upnp.cpp
+  src/host/app_filter.cpp
   src/host/audio_capture.cpp
   src/host/cursor_shape.cpp
   src/host/default_mic.cpp

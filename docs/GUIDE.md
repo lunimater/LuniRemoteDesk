@@ -94,7 +94,7 @@ Touch the middle of the top edge of the picture to get a small toolbar, or use t
 | Ctrl+Shift+S | Performance overlay |
 | Ctrl+Shift+P | Save a picture of the remote screen (Pictures > LuniRemoteDesk) |
 | Ctrl+Shift+V | Start or stop recording the session as a video (Videos > LuniRemoteDesk) |
-| Ctrl+Shift+Del | Ctrl+Alt+Del on the host |
+| Ctrl+Alt+End or Ctrl+Shift+Del | Ctrl+Alt+Del on the host (the real Ctrl+Alt+Del always goes to your own PC) |
 | Ctrl+Shift+Q | Disconnect |
 
 Other things that work without setup: copy and paste between the two PCs, dragging a file onto the window

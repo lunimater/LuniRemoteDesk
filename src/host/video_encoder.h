@@ -30,6 +30,9 @@ struct EncoderSettings {
   // H.264 High 4:4:4 in several slices so the client can decode it on
   // several CPU cores without added delay (GPUs can't decode 4:4:4 via D3D11).
   bool chroma444 = false;
+  // 10-bit colour: four times finer brightness steps, so skies and dark scenes band less.
+  // NVIDIA only for now, with H.265 or AV1 (not with 4:4:4).
+  bool tenBit = false;
   EncodeQuality quality = EncodeQuality::Balanced;
   // "auto", or force one: "nvidia", "amd", "intel" (Media Foundation), "software".
   std::string vendor = "auto";
@@ -49,6 +52,7 @@ class VideoEncoder {
   void SetBitrate(int kbps);
   const std::string& Name() const { return name_; }
   bool IsHevc() const { return hevc_; }
+  bool Is10Bit() const { return is10_; }
   bool IsAv1() const { return av1_; }
   int Codec() const { return av1_ ? 2 : hevc_ ? 1 : 0; }  // VideoCodec value
   bool Is444() const { return is444_; }
@@ -71,6 +75,7 @@ class VideoEncoder {
   AVPacket* pkt_ = nullptr;
   bool gpu_ = false;
   bool hevc_ = false;
+  bool is10_ = false, tenBitTry_ = true;
   bool av1_ = false;
   bool is444_ = false;
   bool firstFrame_ = true;

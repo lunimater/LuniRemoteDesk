@@ -1,4 +1,5 @@
 #include "host_server.h"
+#include "../common/upnp.h"
 
 #include <wtsapi32.h>
 
@@ -46,6 +47,8 @@ bool HostServer::Start(const std::string& configPath) {
   Stop();
   error_.clear();
   cfg_.Load(configPath, kHostDefaults);
+  UpnpStart(configPath);
+  UpnpSetWanted(cfg_.GetBool("upnp", false));
 
   if (!cfg_.Get("password").empty()) SetPassword(cfg_, cfg_.Get("password"));
   if (!FromHex(cfg_.Get("password_salt"), salt_, 16) || !FromHex(cfg_.Get("password_key"), pwKey_, 32)) {
@@ -171,6 +174,24 @@ void HostServer::EndWebSession(WebSession* ws, const char* why) {
   endingFromWeb_ = false;
 }
 
+// Guest keyboard/mouse input, after the "Allowed apps" check.
+void HostServer::Inject(const InputEvent& e) {
+  if (appFilter_.Allows(e)) {
+    injector_.Apply(e);
+    return;
+  }
+  const uint64_t now = NowUs();
+  if (now - appNoteUs_ < 3'000'000) return;  // tell the guest why nothing happens, at most every 3 s
+  appNoteUs_ = now;
+  if (WebSession* w = web_) {
+    w->SendText("{\"t\":\"note\",\"text\":\"The host only allows control inside certain apps. This window isn't one of them.\"}");
+  } else {
+    ControlMsg m{};
+    m.kind = (uint8_t)ControlKind::AppLimit;
+    SendSealed(PacketType::Control, &m, sizeof(m));
+  }
+}
+
 void HostServer::WebInput(const InputEvent* ev, size_t n) {
   if (!streaming_ || !web_) return;
   lastRecvUs_ = lastInputUs_ = NowUs();
@@ -185,7 +206,7 @@ void HostServer::WebInput(const InputEvent* ev, size_t n) {
     if (ev[i].kind >= (uint8_t)InputKind::Gamepad && ev[i].kind <= (uint8_t)InputKind::GamepadRemove)
       HandleGamepad(ev[i]);
     else
-      injector_.Apply(ev[i]);
+      Inject(ev[i]);
   }
 }
 
@@ -515,6 +536,7 @@ bool HostServer::DeviceApproved(const std::string& ip, const std::string& name) 
 void HostServer::StartSession(const Endpoint& from, const AuthMsg& auth) {
   std::lock_guard<std::recursive_mutex> lk(sessionMu_);
   cfg_.Load(cfg_.Path(), kHostDefaults);  // settings changed in the app apply from the next connection
+  appFilter_.Configure(cfg_.GetBool("allowed_apps_on", false), cfg_.Get("allowed_apps"));
   web_ = nullptr;
   uint8_t key[32];
   HandshakeMac(pwKey_, "td-session", pending_.clientNonce, pending_.hostNonce, key);
@@ -622,6 +644,8 @@ void HostServer::BeginCommon() {
   // Bitrate ceiling: start from what this guest's connection managed last time (within half an hour).
   ceilingKbps_ = lastGoodKbps_ = maxKbps_;
   mildLossRun_ = lossHits_ = provenKbps_ = futileCuts_ = rateBeforeCuts_ = 0;
+  bestRttMs_ = slowRun_ = 0;
+  cleanBusyUs_ = rateStampUs_ = rateStampBytes_ = 0;
   lastCutUs_ = holdCutsUntilUs_ = 0;
   lastCutDelivered_ = 0;
   lastLossUs_ = lastProbeUs_ = 0;
@@ -778,7 +802,7 @@ void HostServer::HandleSealed(uint8_t* pkt, size_t n) {
         if (e.kind >= (uint8_t)InputKind::Gamepad && e.kind <= (uint8_t)InputKind::GamepadRemove)
           HandleGamepad(e);
         else
-          injector_.Apply(e);
+          Inject(e);
       }
       break;
     }
@@ -919,7 +943,36 @@ void HostServer::HandleControl(const ControlMsg& m) {
     case ControlKind::RequestKeyframe:
       keyRequested_ = true;
       break;
+    case ControlKind::Delay: {
+      // Packet loss is not the only sign of sending too much. A path with big buffers (a Tailscale
+      // relay above all) loses nothing: it queues, and everything arrives later and later. So a round
+      // trip that stays well above the best one seen in this session also means "too fast".
+      const int rtt = (int)m.value1;
+      if (rtt <= 0 || rtt > 5000 || web_) break;
+      if (bestRttMs_ == 0 || rtt < bestRttMs_) bestRttMs_ = rtt;
+      const bool high = rtt > bestRttMs_ * 8 / 5 + 25;
+      slowRun_ = high ? slowRun_ + 1 : 0;
+      if (slowRun_ >= 3) {
+        slowRun_ = 0;
+        const uint64_t now = NowUs();
+        const int floorKbps = std::max(3000, maxKbps_ / 6);
+        const int cur = targetKbps_;
+        if (cur > floorKbps && now - lastRateChangeUs_ > 1'000'000ull) {
+          if (lastProbeUs_ && now - lastProbeUs_ < 30'000'000ull) probeWaitUs_ = std::min<uint64_t>(120'000'000ull, probeWaitUs_ * 2);
+          targetKbps_ = std::max(floorKbps, cur * 8 / 10);
+          ceilingKbps_ = std::min(ceilingKbps_, targetKbps_.load());
+          provenKbps_ = std::min(provenKbps_, targetKbps_.load());
+          lastLossUs_ = now;
+          lastRateChangeUs_ = now;
+          Log("host: the delay to the guest rose from %d to %d ms, so the connection is queueing (typical of a relayed path); "
+              "lowering the bitrate from %d to %d Mbps",
+              bestRttMs_, rtt, cur / 1000, targetKbps_.load() / 1000);
+        }
+      }
+      break;
+    }
     case ControlKind::SendSas: {
+      if (appFilter_.On()) break;  // Ctrl+Alt+Del leads out of the allowed apps
       // Ctrl+Alt+Del can't be typed remotely; Windows only takes it from a service.
       bool sent = false;
       if (HANDLE e = OpenEventW(EVENT_MODIFY_STATE, FALSE, L"Global\\LuniRemoteDeskSAS")) {
@@ -970,6 +1023,20 @@ void HostServer::HandleControl(const ControlMsg& m) {
     case ControlKind::Stats: {
       const int loss = (int)m.value1;  // permille
       const uint64_t now = NowUs();
+      // How much is really being sent? A calm screen needs a fraction of the allowed bitrate, and a
+      // connection that was never loaded has proven nothing. Only time spent sending close to the
+      // target, without loss, counts as evidence that this rate (or a higher one) fits.
+      {
+        const uint64_t bytes = bytesSent_;
+        const uint64_t dt = now - rateStampUs_;
+        if (rateStampUs_ && dt > 100'000 && dt < 5'000'000) {
+          const int sentKbps = (int)((bytes - rateStampBytes_) * 8000 / dt);
+          if (loss >= 4) cleanBusyUs_ = 0;
+          else if (sentKbps >= targetKbps_ * 7 / 10) cleanBusyUs_ += dt;
+        }
+        rateStampUs_ = now;
+        rateStampBytes_ = bytes;
+      }
       // Repair packets follow the measured loss: 5% on a clean link, up to 40%.
       // After any real loss they stay raised for a minute, because loss on
       // Wi-Fi comes in bursts and the next burst is usually not far away.
@@ -1051,14 +1118,16 @@ void HostServer::HandleControl(const ControlMsg& m) {
               ceilingKbps_ / 1000, maxKbps_ / 1000, (int)(probeWaitUs_ / 1'000'000ull));
       } else if (loss < 4) {
         // A rate that has run for half a minute without trouble is one this link carries.
-        if (cur >= ceilingKbps_ && now - lastLossUs_ > 30'000'000ull && now - lastRateChangeUs_ > 30'000'000ull)
+        if (cur >= ceilingKbps_ && now - lastLossUs_ > 30'000'000ull && now - lastRateChangeUs_ > 30'000'000ull &&
+            cleanBusyUs_ > 30'000'000ull)
           provenKbps_ = std::max(provenKbps_, cur);
         if (cur < ceilingKbps_ && now - lastRateChangeUs_ > (aggressive ? 500'000u : 1'000'000u)) {
           targetKbps_ = std::min(ceilingKbps_, (int)(cur * (aggressive ? 1.15 : 1.10)) + 500);
           lastRateChangeUs_ = now;
         } else if (cur >= ceilingKbps_ && ceilingKbps_ < maxKbps_ && now - lastLossUs_ > probeWaitUs_ &&
-                   now - lastProbeUs_ > 5'000'000ull) {
-          // Clean for a while: carefully try a little more.
+                   cleanBusyUs_ > probeWaitUs_ && now - lastProbeUs_ > 5'000'000ull) {
+          // Clean for a while *while really sending this much*: carefully try a little more.
+          cleanBusyUs_ = 0;
           lastGoodKbps_ = ceilingKbps_;
           ceilingKbps_ = std::min(maxKbps_, ceilingKbps_ + std::max(1000, ceilingKbps_ / 20));
           targetKbps_ = ceilingKbps_;
@@ -1280,6 +1349,7 @@ void HostServer::VideoLoop() {
       es.av1 = av1_;
       es.vendor = cfg_.Get("encoder", "auto");
       es.chroma444 = (reqFlags_ & kStream444) && !web_ && cfg_.GetBool("allow_444", true);
+      es.tenBit = (reqFlags_ & kStream10Bit) && !web_ && cfg_.GetBool("allow_10bit", true);
       es.quality = quality == "lowlatency" ? EncodeQuality::LowLatency
                    : quality == "quality"  ? EncodeQuality::Quality
                                            : EncodeQuality::Balanced;
@@ -1338,7 +1408,7 @@ void HostServer::VideoLoop() {
       vh.frameId = id;
       vh.fragCount = count;
       vh.frameSize = size;
-      vh.flags = (pk.key ? kVideoKeyframe : 0) | (enc.Is444() ? kVideo444 : 0);
+      vh.flags = (pk.key ? kVideoKeyframe : 0) | (enc.Is444() ? kVideo444 : 0) | (enc.Is10Bit() ? kVideo10Bit : 0);
       const int fecPct = appliedFec > 0 ? appliedFec : 0;
       vh.fecPct = (uint8_t)fecPct;
       const int parityTotal = fec::TotalParity(count, fecPct);

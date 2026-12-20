@@ -17,6 +17,7 @@
 #include "default_mic.h"
 #include "display_mode.h"
 #include "file_receiver.h"
+#include "app_filter.h"
 #include "input_injector.h"
 #include "mic_player.h"
 #include "privacy_mode.h"
@@ -144,6 +145,9 @@ class HostServer {
   std::atomic<bool> keyRequested_{false};
 
   InputInjector injector_;
+  AppFilter appFilter_;
+  uint64_t appNoteUs_ = 0;
+  void Inject(const InputEvent& e);
   VirtualGamepads gamepads_;
   bool gamepadWarned_ = false;
   void HandleGamepad(const InputEvent& e);
@@ -169,6 +173,8 @@ class HostServer {
   // Bitrate control: the rate at which packets last went missing becomes a
   // ceiling, which is raised again slowly and carefully (see HandleControl).
   int futileCuts_ = 0, rateBeforeCuts_ = 0;
+  int bestRttMs_ = 0, slowRun_ = 0;
+  uint64_t cleanBusyUs_ = 0, rateStampUs_ = 0, rateStampBytes_ = 0;  // time spent sending near the target without loss  // delay-based slowdown (see ControlKind::Delay)
   uint64_t lastCutUs_ = 0, holdCutsUntilUs_ = 0;
   double lastCutDelivered_ = 0;
   int ceilingKbps_ = 0, lastGoodKbps_ = 0, mildLossRun_ = 0, lossHits_ = 0, provenKbps_ = 0, fecHold_ = 0;

@@ -505,7 +505,8 @@ bool ClientSession::Handshake() {
   auth.request.screenWidth = (uint16_t)opt_.screenWidth;
   auth.request.screenHeight = (uint16_t)opt_.screenHeight;
   auth.request.screenHz = (uint16_t)opt_.screenHz;
-  auth.request.flags = (opt_.matchResolution ? kStreamMatchResolution : 0) | (opt_.chroma444 ? kStream444 : 0);
+  auth.request.flags = (opt_.matchResolution ? kStreamMatchResolution : 0) | (opt_.chroma444 ? kStream444 : 0) |
+                       (opt_.tenBit ? kStream10Bit : 0);
   if (!exchange(PacketType::Auth, &auth, sizeof(auth), PacketType::Welcome, &welcome_, sizeof(welcome_)))
     return false;
 
@@ -602,6 +603,8 @@ void ClientSession::NetLoop() {
                 rumble_[m.value1] = {true, (uint8_t)(m.value2 >> 8), (uint8_t)(m.value2 & 0xFF)};
               } else if (m.kind == (uint8_t)ControlKind::GamepadUnavailable) {
                 gamepadUnavailable_ = true;
+              } else if (m.kind == (uint8_t)ControlKind::AppLimit) {
+                ++appLimitNotes_;
               } else if (m.kind == (uint8_t)ControlKind::Pong) {
                 std::lock_guard<std::mutex> lk(statsMu_);
                 stats_.rttMs = (now - m.value2) / 1000.0;
@@ -640,6 +643,14 @@ void ClientSession::NetLoop() {
       uint64_t got = packetsRecv_ - statPackets;
       uint32_t lossPermille = expected > got && expected ? (uint32_t)((expected - got) * 1000 / expected) : 0;
       SendControl(ControlKind::Stats, lossPermille, (bytesRecv_ - statBytes) * 8 / 500);
+      {
+        double rtt;
+        {
+          std::lock_guard<std::mutex> lk(statsMu_);
+          rtt = stats_.rttMs;
+        }
+        if (rtt > 0) SendControl(ControlKind::Delay, (uint32_t)(rtt + 0.5));
+      }
       double dt = (now - lastStats) / 1e6;
       uint64_t frames = framesDecoded_ - statFrames;
       {
@@ -824,7 +835,8 @@ void ClientSession::DecodeLoop() {
   SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
   VideoDecoder dec;
   int decHevc = -1, dec444 = -1, av1KeyFails = 0;
-  bool av1Refused = false;
+  bool av1Refused = false, skipUntilKey = false;
+  uint64_t lastCorruptUs = 0;
   while (run_) {
     EncodedFrame ef;
     {
@@ -856,7 +868,21 @@ void ClientSession::DecodeLoop() {
       stats_.decoder = dec.Name();
     }
     uint64_t t0 = NowUs();
+    // After a damaged frame nothing is shown until the next full frame: a short freeze instead of
+    // coloured artifacts.
+    if (skipUntilKey && !ef.key) continue;
+    skipUntilKey = false;
     AVFrame* f = dec.Decode(ef.data.data(), ef.data.size());
+    // (A full frame is shown regardless, and this reacts at most once a second, so a decoder that
+    // complains about everything can never freeze the picture for good.)
+    if (dec.TakeCorrupt() && !ef.key && NowUs() - lastCorruptUs > 1'000'000ull) {
+      lastCorruptUs = NowUs();
+      skipUntilKey = true;
+      RequestKeyframe();
+      if (f) av_frame_free(&f);
+      Log("client: a frame did not decode cleanly; asking the host for a full frame");
+      continue;
+    }
     if (!f && ef.codec == 2 && ef.key && ++av1KeyFails >= 2) {
       // The decoder opened but the graphics card has no AV1 support: full frames keep failing.
       Log("client: AV1 frames do not decode on this PC; asking the host for H.265/H.264");

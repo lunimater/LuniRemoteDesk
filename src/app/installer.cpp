@@ -117,6 +117,21 @@ bool InstallRegistered() {
   return GetFileAttributesW(InstalledExe().c_str()) != INVALID_FILE_ATTRIBUTES;
 }
 
+std::wstring InstalledExePath() { return InstalledExe(); }
+
+std::string InstalledVersion() {
+  const std::wstring exe = InstalledExe();
+  DWORD handle = 0;
+  const DWORD size = GetFileVersionInfoSizeW(exe.c_str(), &handle);
+  if (!size) return {};
+  std::string buf(size, '\0');
+  VS_FIXEDFILEINFO* info = nullptr;
+  UINT len = 0;
+  if (!GetFileVersionInfoW(exe.c_str(), 0, size, buf.data()) || !VerQueryValueW(buf.data(), L"\\", (void**)&info, &len) || !info) return {};
+  return std::to_string(HIWORD(info->dwFileVersionMS)) + "." + std::to_string(LOWORD(info->dwFileVersionMS)) + "." +
+         std::to_string(HIWORD(info->dwFileVersionLS));
+}
+
 int RunInstall() {
   if (IsInstalled()) {
     Message(L"LuniRemoteDesk is already installed, and this is the installed copy.", MB_ICONINFORMATION);

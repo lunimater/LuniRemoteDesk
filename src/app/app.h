@@ -164,6 +164,8 @@ class App {
   int lastCursorVisible_ = -1;
   bool hud_ = false;
   bool padWarnShown_ = false;
+  int appLimitSeen_ = 0;
+  std::vector<std::string> runningApps_;  // for Hosting > Privacy > Allowed apps
   bool vigemOk_ = true;
   MicCapture mic_;
   // Notification-area icon: the app can run with no window or taskbar button.

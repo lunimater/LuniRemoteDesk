@@ -103,6 +103,7 @@ struct StreamRequest {
 };
 enum StreamFlags : uint8_t {
   kStreamMatchResolution = 1,  // switch the host display to the client's screen mode for the session
+  kStream10Bit = 4,            // 10-bit colour (smoother gradients), if the host's encoder can
   kStream444 = 2,              // full-resolution colour (sharper text), if the host's encoder can
 };
 
@@ -139,7 +140,7 @@ struct RejectMsg {
   char text[96];
 };
 
-enum VideoFlags : uint8_t { kVideoKeyframe = 1, kVideo444 = 2 /* decode in software */ };
+enum VideoFlags : uint8_t { kVideoKeyframe = 1, kVideo444 = 2 /* decode in software */, kVideo10Bit = 4 };
 
 struct VideoFragHeader {
   uint32_t frameId;
@@ -209,6 +210,8 @@ enum class ControlKind : uint8_t {
   SelectDisplay = 13,      // client -> host: value1 = index of the host monitor to show
   SendSas = 14,            // client -> host: press Ctrl+Alt+Del on the host
   RestartHost = 15,        // client -> host: restart the host PC
+  Delay = 16,              // client -> host: value1 = measured round trip in ms (sent with Stats)
+  AppLimit = 17,           // host -> client: input was ignored, the window isn't one of the host's allowed apps
   KeepAlive = 11,          // host -> client while the guest is silent: "still here, session kept"
 };
 

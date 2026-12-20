@@ -33,7 +33,8 @@ struct Case {
   int dropPermille;
   bool optional;  // not every PC has this hardware: "not available" instead of "failed"
   int approval = 0;
-  bool record = false;  // record a few seconds and read the file back  // 1: empty device list, must be let in and remembered; 2: another device is approved, must be refused
+  bool record = false;
+  bool tenBit = false;  // record a few seconds and read the file back  // 1: empty device list, must be let in and remembered; 2: another device is approved, must be refused
 };
 
 struct Outcome {
@@ -73,6 +74,7 @@ Outcome RunCase(const Case& c, const std::string& dir, uint32_t eventType) {
     cfg.Set("allow_hevc", "1");
     cfg.Set("allow_444", "1");
     cfg.Set("allow_av1", "1");
+    cfg.Set("allow_10bit", "1");
     cfg.Set("encoder", c.vendor);
     if (c.approval) {
       cfg.Set("selftest", "1");
@@ -101,6 +103,7 @@ Outcome RunCase(const Case& c, const std::string& dir, uint32_t eventType) {
   opt.maxHeight = 720;
   opt.hevc = c.hevc;
   opt.av1 = c.av1;
+  opt.tenBit = c.tenBit;
   opt.chroma444 = c.chroma444;
   opt.clipboard = false;
   client.Start(opt, eventType);
@@ -192,6 +195,7 @@ int RunSelfTest() {
       {"Intel / Media Foundation", "intel", false, false, false, 0, true},
       {"Software encoder", "software", false, false, false, 0, false},
       {"AV1", "auto", true, true, false, 0, true},
+      {"10-bit colour", "auto", true, false, false, 0, true, 0, false, true},
       {"Sharp text 4:4:4", "auto", false, false, true, 0, true},
       {"Device approval: first device", "auto", true, false, false, 0, false, 1},
       {"Device approval: unknown device", "auto", true, false, false, 0, false, 2},
@@ -210,6 +214,7 @@ int RunSelfTest() {
     const std::string v = c.vendor;
     bool wanted = v == "auto" || (v == "nvidia" && isNv) || (v == "amd" && isAmf) || (v == "intel" && isMf) || (v == "software" && isSoft);
     if (c.chroma444) wanted = o.stats.chroma444;
+    if (c.tenBit) wanted = enc.find("10-bit") != std::string::npos && o.stats.decoder.find("10-bit") != std::string::npos;
     if (c.av1) wanted = enc.find("av1") != std::string::npos && o.stats.decoder.find("AV1") != std::string::npos;
     const bool flowing = o.connected && o.frames >= 60;  // about a second's worth over the five measured
     const char* verdict;

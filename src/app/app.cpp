@@ -1,6 +1,8 @@
 #include "app.h"
+#include "../common/upnp.h"
 
 #include <windows.h>
+#include <shlobj.h>
 #include <tlhelp32.h>
 #include <shellapi.h>
 #include <commdlg.h>
@@ -170,6 +172,8 @@ void App::StopHosting() { host_.Stop(); }
 void App::ReloadHostConfig() {
   serviceInstalled_ = ServiceInstalled();
   hostCfg_.Load(HostConfigPath(), kHostDefaults);
+  UpnpStart(HostConfigPath());
+  UpnpSetWanted(hostCfg_.GetBool("upnp", false));
   // In service mode host.ini lives in ProgramData: writable only when elevated.
   HANDLE h = CreateFileW(Widen(hostCfg_.Path()).c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
                          nullptr, OPEN_ALWAYS, 0, nullptr);
@@ -239,6 +243,7 @@ void App::Connect(const std::string& host) {
   }
   o.matchResolution = clientCfg_.Get("host_resolution", "keep") == "match";
   o.chroma444 = clientCfg_.GetBool("sharp_text", false);
+  o.tenBit = clientCfg_.GetBool("ten_bit", false) && !o.chroma444;
   o.clipboard = clientCfg_.GetBool("clipboard_sync", true);
   {
     // "codec" replaced the old on/off "hevc" setting.
@@ -464,13 +469,32 @@ void App::HandleEvent(const SDL_Event& e) {
   bool streamingActive = streaming_ && client_.State() == ClientState::Streaming;
   if (streamingActive && e.type == SDL_KEYDOWN) {
     const SDL_Keymod m = (SDL_Keymod)e.key.keysym.mod;
+    // Ctrl+Alt+End is the usual stand-in for Ctrl+Alt+Del in remote desktop programs: the real
+    // Ctrl+Alt+Del always goes to the PC you are sitting at and never reaches an app.
+    if ((m & KMOD_CTRL) && (m & KMOD_ALT) && e.key.keysym.sym == SDLK_END) {
+      client_.SendCtrlAltDel();
+      Log("Ctrl+Alt+Del sent to the host (Ctrl+Alt+End)");
+      if (clientCfg_.GetBool("shortcut_notices", true)) Toast("Ctrl+Alt+Del sent to the host", 2200);
+      return;
+    }
     if ((m & KMOD_CTRL) && (m & KMOD_SHIFT)) {
+      // A short on-screen line saying what the shortcut just did (Client > Input & Gaming > Shortcut messages).
+      auto say = [&](const std::string& text) {
+        if (clientCfg_.GetBool("shortcut_notices", true)) Toast(text, 2200);
+      };
       switch (e.key.keysym.sym) {
         case SDLK_m: SetOverlay(!overlay_); return;
         case SDLK_q: Disconnect(); return;
-        case SDLK_p: shotPending_ = true; return;            // picture of the remote screen
+        case SDLK_p:  // picture of the remote screen
+          shotPending_ = true;
+          Log("screenshot requested (shortcut)");
+          return;
         case SDLK_v: ToggleRecording(); return;              // video of the session
-        case SDLK_DELETE: client_.SendCtrlAltDel(); return;  // Ctrl+Shift+Del -> Ctrl+Alt+Del on the host
+        case SDLK_DELETE:  // Ctrl+Shift+Del -> Ctrl+Alt+Del on the host
+          client_.SendCtrlAltDel();
+          Log("Ctrl+Alt+Del sent to the host (shortcut)");
+          say("Ctrl+Alt+Del sent to the host");
+          return;
         case SDLK_d:  // next monitor of the host
           if (client_.HostDisplays() > 1) {
             const int next = (client_.HostDisplay() + 1) % client_.HostDisplays();
@@ -478,17 +502,24 @@ void App::HandleEvent(const SDL_Event& e) {
             Toast("Host monitor " + std::to_string(next + 1) + " of " + std::to_string(client_.HostDisplays()), 2000);
           }
           return;
-        case SDLK_f: SetFullscreen(!fullscreen_); return;
-        case SDLK_i: SetImmersive(!immersive_); return;
+        case SDLK_f:
+          SetFullscreen(!fullscreen_);
+          say(fullscreen_ ? "Fullscreen on" : "Fullscreen off");
+          return;
+        case SDLK_i:
+          SetImmersive(!immersive_);
+          say(immersive_ ? "Immersive mode on  (Ctrl+Shift+I to leave)" : "Immersive mode off");
+          return;
         case SDLK_r:
           relativeMouse_ = !relativeMouse_;
           SetGrab(true);
-          if (clientCfg_.GetBool("game_mouse_notice", false)) Toast(relativeMouse_ ? "Game mouse on" : "Game mouse off");
+          say(relativeMouse_ ? "Game mouse on" : "Game mouse off");
           return;
         case SDLK_s:
           hud_ = !hud_;
           clientCfg_.SetBool("show_stats", hud_);
           clientCfg_.Save();
+          say(hud_ ? "Performance overlay on" : "Performance overlay off");
           return;
         default: break;
       }
@@ -845,27 +876,42 @@ std::string App::Pref(const std::string& host, const char* key, const std::strin
   return own.empty() ? clientCfg_.Get(key, def) : own;
 }
 
+// The user's real Pictures or Videos folder. On many PCs these are moved into OneDrive, so the
+// plain "C:\\Users\\name\\Pictures" is not the folder that File Explorer shows.
+static std::wstring MediaFolder(REFKNOWNFOLDERID id, const wchar_t* fallbackName) {
+  std::wstring base;
+  PWSTR p = nullptr;
+  if (SUCCEEDED(SHGetKnownFolderPath(id, KF_FLAG_CREATE, nullptr, &p)) && p) base = p;
+  CoTaskMemFree(p);
+  if (base.empty()) {
+    wchar_t prof[MAX_PATH] = L"";
+    GetEnvironmentVariableW(L"USERPROFILE", prof, MAX_PATH);
+    base = std::wstring(prof) + L"\\" + fallbackName;
+    CreateDirectoryW(base.c_str(), nullptr);
+  }
+  const std::wstring dir = base + L"\\LuniRemoteDesk";
+  CreateDirectoryW(dir.c_str(), nullptr);
+  return dir;
+}
+
 // Starts or stops recording the session into Videos > LuniRemoteDesk.
 void App::ToggleRecording() {
   if (client_.Recording()) {
     const double secs = client_.RecordingSeconds();
     client_.StopRecording();
     char b[160];
-    snprintf(b, sizeof(b), "Recording saved (%d:%02d) in Videos > LuniRemoteDesk", (int)secs / 60, (int)secs % 60);
-    Toast(b, 4000);
+    snprintf(b, sizeof(b), "Recording saved (%d:%02d) in ", (int)secs / 60, (int)secs % 60);
+    Toast(b + Narrow(MediaFolder(FOLDERID_Videos, L"Videos")), 5000);
     return;
   }
-  wchar_t prof[MAX_PATH] = L"";
-  GetEnvironmentVariableW(L"USERPROFILE", prof, MAX_PATH);
-  const std::wstring dir = std::wstring(prof) + L"\\Videos\\LuniRemoteDesk";
-  CreateDirectoryW((std::wstring(prof) + L"\\Videos").c_str(), nullptr);
-  CreateDirectoryW(dir.c_str(), nullptr);
+  const std::wstring dir = MediaFolder(FOLDERID_Videos, L"Videos");
   SYSTEMTIME t;
   GetLocalTime(&t);
   wchar_t name[96];
   swprintf(name, 96, L"\\Remote %04d-%02d-%02d %02d.%02d.%02d.mkv", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
   client_.StartRecording(Narrow(dir + name));
-  Toast("Recording. Press Ctrl+Shift+V again to stop.", 3000);
+  Log("recording to %s", Narrow(dir + name).c_str());
+  Toast("Recording into " + Narrow(dir) + ". Press Ctrl+Shift+V again to stop.", 4000);
 }
 
 void App::SaveRemoteScreenshot() {
@@ -874,14 +920,11 @@ void App::SaveRemoteScreenshot() {
   std::vector<uint8_t> px((size_t)videoRect_.w * videoRect_.h * 4), png;
   if (SDL_RenderReadPixels(ren_, &videoRect_, SDL_PIXELFORMAT_BGRA32, px.data(), videoRect_.w * 4) != 0 ||
       !EncodePng(px.data(), videoRect_.w, videoRect_.h, png)) {
+    Log("screenshot: reading the picture failed (%s)", SDL_GetError());
     Toast("Could not take the screenshot.", 3000);
     return;
   }
-  wchar_t prof[MAX_PATH] = L"";
-  GetEnvironmentVariableW(L"USERPROFILE", prof, MAX_PATH);
-  const std::wstring dir = std::wstring(prof) + L"\\Pictures\\LuniRemoteDesk";
-  CreateDirectoryW((std::wstring(prof) + L"\\Pictures").c_str(), nullptr);
-  CreateDirectoryW(dir.c_str(), nullptr);
+  const std::wstring dir = MediaFolder(FOLDERID_Pictures, L"Pictures");
   SYSTEMTIME t;
   GetLocalTime(&t);
   wchar_t name[96];
@@ -889,9 +932,11 @@ void App::SaveRemoteScreenshot() {
   if (FILE* f = _wfopen((dir + name).c_str(), L"wb")) {
     fwrite(png.data(), 1, png.size(), f);
     fclose(f);
-    Toast("Screenshot saved in Pictures > LuniRemoteDesk", 3000);
+    Log("screenshot saved: %s", Narrow(dir + name).c_str());
+    Toast("Screenshot saved in " + Narrow(dir), 4000);
   } else {
-    Toast("Could not save the screenshot.", 3000);
+    Log("screenshot: could not write %s (error %lu)", Narrow(dir + name).c_str(), GetLastError());
+    Toast("Could not save the screenshot in " + Narrow(dir), 5000);
   }
 }
 
@@ -1062,6 +1107,10 @@ void App::UpdateGameHelpers() {
       if (clientCfg_.GetBool("game_mouse_notice", false))
         Toast(rel ? "Game mouse on (the game hid the cursor). Ctrl+Shift+R to toggle." : "Game mouse off");
     }
+  }
+  if (const int n = client_.AppLimitNotes(); n != appLimitSeen_) {
+    appLimitSeen_ = n;
+    Toast("The host only allows control inside certain apps. This window isn't one of them.", 4000);
   }
   if (client_.GamepadUnavailable() && !padWarnShown_) {
     padWarnShown_ = true;

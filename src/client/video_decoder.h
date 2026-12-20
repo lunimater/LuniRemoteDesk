@@ -16,6 +16,9 @@ namespace td {
 class VideoDecoder {
  public:
   ~VideoDecoder() { Shutdown(); }
+  // True once after the decoder had to patch up or give up on a frame: what follows may show
+  // artifacts until the next full frame.
+  bool TakeCorrupt() { const bool c = corrupt_; corrupt_ = false; return c; }
   bool Init(int codec, bool allowHardware);  // codec: VideoCodec value (0 H.264, 1 H.265, 2 AV1)
   void Shutdown();
   // Returns a newly allocated frame (caller frees with av_frame_free) or null.
@@ -24,10 +27,18 @@ class VideoDecoder {
   bool Hardware() const { return hw_ != nullptr; }
 
  private:
+  bool corrupt_ = false;
   AVCodecContext* c_ = nullptr;
   AVBufferRef* hw_ = nullptr;
   AVPacket* pkt_ = nullptr;
   std::string name_;
+  bool tenNoted_ = false;
+  void Note10Bit() {
+    if (!tenNoted_) {
+      tenNoted_ = true;
+      name_ += ", 10-bit";
+    }
+  }
 };
 
 }  // namespace td

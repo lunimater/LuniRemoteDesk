@@ -150,6 +150,7 @@ bool VideoEncoder::Init(ID3D11Device* dev, ID3D11DeviceContext* ctx, const Encod
 bool VideoEncoder::TryOpen(const char* name, bool gpuInput, bool chroma444) {
   Cleanup();
   is444_ = false;
+  is10_ = false;
   std::string codecName = name;
   codecName = codecName.substr(0, codecName.find('@'));  // "h264_mf@cpu" is h264_mf in software mode
   const AVCodec* codec = avcodec_find_encoder_by_name(codecName.c_str());
@@ -175,6 +176,11 @@ bool VideoEncoder::TryOpen(const char* name, bool gpuInput, bool chroma444) {
     SetOpt(c_, "profile", "high444p");
     c_->slices = 6;
   }
+  // 10-bit from the normal 8-bit desktop picture: the encoder works at higher precision, which is
+  // what removes most banding. (A true HDR picture would need a different capture path.)
+  bool want10 = s_.tenBit && tenBitTry_ && !chroma444 && codecName.find("nvenc") != std::string::npos &&
+                codecName.find("h264") == std::string::npos;
+  if (want10 && av_opt_set(c_->priv_data, "highbitdepth", "1", 0) < 0) want10 = false;
 
   if (gpuInput) {
     hwDevice_ = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_D3D11VA);
@@ -207,11 +213,18 @@ bool VideoEncoder::TryOpen(const char* name, bool gpuInput, bool chroma444) {
 
   if (avcodec_open2(c_, codec, nullptr) < 0) {
     Cleanup();
+    if (want10) {  // this graphics card can't do 10-bit: same encoder again in 8-bit
+      tenBitTry_ = false;
+      const bool ok = TryOpen(name, gpuInput, chroma444);
+      tenBitTry_ = true;
+      return ok;
+    }
     return false;
   }
   gpu_ = gpuInput;
   is444_ = chroma444;
-  name_ = chroma444 ? std::string(name) + " 4:4:4" : name;
+  is10_ = want10;
+  name_ = chroma444 ? std::string(name) + " 4:4:4" : want10 ? std::string(name) + " 10-bit" : name;
   firstFrame_ = true;
   pts_ = 0;
   return true;

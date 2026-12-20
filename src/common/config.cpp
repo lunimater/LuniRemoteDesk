@@ -44,10 +44,18 @@ allow_hevc=1
 require_approval=1
 # Let a connected guest restart this PC from the session menu.
 allow_remote_restart=1
+# Allowed apps: with allowed_apps_on=1 a guest's keyboard and mouse only work in the listed
+# programs (exe names separated by |).
+allowed_apps_on=0
+allowed_apps=
+# UPnP: ask the router to send Tailscale's port to this PC, for direct (not relayed) connections.
+upnp=0
 # Let the guest switch between this PC's monitors during a session.
 allow_display_switch=1
 # Allow AV1 when the client asks for it (needs a recent GPU; falls back to H.265).
 allow_av1=1
+# Allow 10-bit colour when the client asks for it (NVIDIA, with H.265 or AV1).
+allow_10bit=1
 # Video encoder: auto | nvidia | amd | intel | software
 encoder=auto
 # Index of the display to capture (see Settings > Host for the list).

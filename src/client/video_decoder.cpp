@@ -68,7 +68,10 @@ bool VideoDecoder::Init(int hevc, bool allowHardware) {
   if (av1 && !allowHardware) return false;  // there is no software AV1 decoder in this build
   c_ = avcodec_alloc_context3(codec);
   c_->flags |= AV_CODEC_FLAG_LOW_DELAY;
-  c_->flags2 |= AV_CODEC_FLAG2_FAST;
+  // No AV_CODEC_FLAG2_FAST here. With several slices per frame (the 4:4:4 "sharp text" stream has six)
+  // that flag makes the H.264 decoder skip the smoothing across slice edges. The result is no longer
+  // exactly what the encoder expects, the difference builds up from frame to frame, and it shows as
+  // discoloured (pink/green) patches until the next full frame.
   if (allowHardware && av_hwdevice_ctx_create(&hw_, AV_HWDEVICE_TYPE_D3D11VA, nullptr, nullptr, 0) == 0) {
     c_->hw_device_ctx = av_buffer_ref(hw_);
     c_->get_format = PickHwFormat;
@@ -87,6 +90,7 @@ bool VideoDecoder::Init(int hevc, bool allowHardware) {
     return false;
   }
   pkt_ = av_packet_alloc();
+  tenNoted_ = false;
   name_ = std::string(av1 ? "AV1" : hevc ? "HEVC" : "H.264") + (hw_ ? " (D3D11VA hardware)" : " (software)");
   Log("client: decoder %s", name_.c_str());
   return true;
@@ -98,27 +102,71 @@ void VideoDecoder::Shutdown() {
   if (pkt_) av_packet_free(&pkt_);
 }
 
+// A 10-bit picture as an 8-bit one the renderer can show (P010 -> NV12, yuv420p10 -> yuv420p).
+// The screen is 8-bit anyway; what 10-bit buys is that the encoder's rounding errors, the cause
+// of banding, are four times smaller before this last step.
+static AVFrame* To8Bit(const AVFrame* src) {
+  const bool p010 = src->format == AV_PIX_FMT_P010LE;
+  AVFrame* dst = av_frame_alloc();
+  dst->format = p010 ? AV_PIX_FMT_NV12 : AV_PIX_FMT_YUV420P;
+  dst->width = src->width;
+  dst->height = src->height;
+  if (av_frame_get_buffer(dst, 32) < 0) {
+    av_frame_free(&dst);
+    return nullptr;
+  }
+  av_frame_copy_props(dst, src);
+  const int shift = p010 ? 8 : 2;
+  const int planes = p010 ? 2 : 3;
+  for (int p = 0; p < planes; ++p) {
+    const int h = p == 0 ? src->height : (src->height + 1) / 2;
+    const int w = p == 0 ? src->width : p010 ? ((src->width + 1) / 2) * 2 : (src->width + 1) / 2;  // samples per row
+    for (int y = 0; y < h; ++y) {
+      const uint16_t* s = (const uint16_t*)(src->data[p] + (size_t)y * src->linesize[p]);
+      uint8_t* o = dst->data[p] + (size_t)y * dst->linesize[p];
+      for (int x = 0; x < w; ++x) o[x] = (uint8_t)(s[x] >> shift);
+    }
+  }
+  return dst;
+}
+
 AVFrame* VideoDecoder::Decode(const uint8_t* data, size_t len) {
   if (!c_) return nullptr;
   if (av_new_packet(pkt_, (int)len) < 0) return nullptr;
   memcpy(pkt_->data, data, len);
   int r = avcodec_send_packet(c_, pkt_);
   av_packet_unref(pkt_);
-  if (r < 0) return nullptr;
+  if (r < 0) {
+    corrupt_ = true;  // the decoder could not make sense of this frame
+    return nullptr;
+  }
 
   AVFrame* out = nullptr;
   AVFrame* f = av_frame_alloc();
   while (avcodec_receive_frame(c_, f) == 0) {
     av_frame_free(&out);
+    if ((f->flags & AV_FRAME_FLAG_CORRUPT) || f->decode_error_flags) corrupt_ = true;  // patched-up picture
     if (f->format == AV_PIX_FMT_D3D11) {
       AVFrame* sw = av_frame_alloc();
-      sw->format = AV_PIX_FMT_NV12;
+      // The graphics card hands back NV12 for 8-bit video and P010 for 10-bit.
+      const bool ten = f->hw_frames_ctx && ((AVHWFramesContext*)f->hw_frames_ctx->data)->sw_format == AV_PIX_FMT_P010LE;
+      sw->format = ten ? AV_PIX_FMT_P010LE : AV_PIX_FMT_NV12;
       if (av_hwframe_transfer_data(sw, f, 0) == 0) {
         av_frame_copy_props(sw, f);
-        out = sw;
+        if (ten) {
+          out = To8Bit(sw);
+          av_frame_free(&sw);
+          Note10Bit();
+        } else {
+          out = sw;
+        }
       } else {
         av_frame_free(&sw);
       }
+      av_frame_unref(f);
+    } else if (f->format == AV_PIX_FMT_YUV420P10LE || f->format == AV_PIX_FMT_P010LE) {
+      out = To8Bit(f);
+      Note10Bit();
       av_frame_unref(f);
     } else if (f->format == AV_PIX_FMT_YUV444P || f->format == AV_PIX_FMT_YUVJ444P) {
       out = Yuv444ToBgra(f);  // SDL has no 4:4:4 texture format
