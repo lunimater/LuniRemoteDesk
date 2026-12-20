@@ -25,6 +25,10 @@ class App {
   int Run();
   void SetJustUpdated(bool v) { justUpdated_ = v; }
   void SetStartHidden(bool v) { startHidden_ = v; }
+  // Picture mode for the documentation: opens with made-up example devices and fresh
+  // default settings (nothing of this PC is shown), saves a PNG of each page into
+  // `dir` and exits. Hosting, the tray and all system changes are off in this mode.
+  void SetDemoShots(const std::string& dir) { demo_ = true; shotDir_ = dir; }
 
  private:
   enum class Page { Computers, ClientSettings, HostSettings, Updates, Log, Tutorial };
@@ -235,6 +239,10 @@ class App {
   std::string updateMsg_;
   std::future<UpdateCandidate> folderCheck_;
   bool folderChecking_ = false;
+  bool demo_ = false;
+  std::string shotDir_;
+  void SetupDemo();
+  bool DemoStep();  // called once per frame after drawing; true when all pictures are saved
   uint64_t selfTestStartedUs_ = 0;
   // Online update check (GitHub releases of the repository set in Updates).
   bool onlineChecking_ = false, onlineDownloading_ = false;

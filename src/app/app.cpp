@@ -20,6 +20,7 @@ extern "C" {
 #include <functional>
 
 #include "../client/keymap.h"
+#include "../common/clipboard.h"
 #include "../common/crypto.h"
 #include "../common/firewall.h"
 #include "../common/paths.h"
@@ -293,7 +294,7 @@ void App::Disconnect() {
 }
 
 void App::RefreshPeers() {
-  if (peersLoading_) return;
+  if (peersLoading_ || demo_) return;
   peersLoading_ = true;
   peersFuture_ = std::async(std::launch::async, [] {
     std::string err;
@@ -994,8 +995,109 @@ void App::UpdateGameHelpers() {
 
 // ---------------------------------------------------------------- main loop
 
+// ---------------------------------------------------------------- picture mode
+void App::SetupDemo() {
+  ts_ = TailscaleState{};
+  ts_.cliFound = true;
+  ts_.backend = "Running";
+  ts_.hostName = "my-laptop";
+  ts_.ip = "100.64.0.10";
+  tsChecked_ = true;
+  selfIp_ = ts_.ip;
+  auto peer = [](const char* ip, const char* name, bool online, bool hosting) {
+    TailscalePeer p;
+    p.ip = ip;
+    p.name = name;
+    p.os = "windows";
+    p.online = online;
+    p.hosting = hosting;
+    return p;
+  };
+  peers_ = {peer("100.64.0.11", "my-desktop", true, true), peer("100.64.0.12", "living-room-pc", true, true),
+            peer("100.64.0.13", "office-pc", false, false)};
+  clientCfg_.Set("known_100_64_0_13", "1");
+  clientCfg_.Set("mac_100_64_0_13", "00:11:22:33:44:55");
+  peersLoaded_ = true;
+  peersLoading_ = false;
+  peersRefreshedUs_ = NowUs() + 3'600'000'000ull;  // no automatic refresh
+  firewallOk_ = true;
+  page_ = Page::Computers;
+}
+
+bool App::DemoStep() {
+  struct Shot { const char* name; Page page; int tab; };
+  static const Shot shots[] = {
+      {"computers", Page::Computers, 0},        {"connect-by-address", Page::Computers, 1},
+      {"client-video", Page::ClientSettings, 0}, {"client-input", Page::ClientSettings, 1},
+      {"hosting-security", Page::HostSettings, 1}, {"hosting-video", Page::HostSettings, 2},
+      {"hosting-privacy", Page::HostSettings, 3}, {"updates-install", Page::Updates, 0},
+      {"updates-where-to-look", Page::Updates, 1}, {"updates-this-pc", Page::Updates, 4},
+      {"tutorial", Page::Tutorial, 0},
+  };
+  static int index = 0, frames = 0;
+  const int count = (int)(sizeof(shots) / sizeof(shots[0]));
+  if (index >= count) return true;
+  const Shot& s = shots[index];
+  page_ = s.page;
+  compTab_ = clientTab_ = hostTab_ = updTab_ = s.tab;
+  if (++frames < 6) return false;  // let the page lay itself out
+  frames = 0;
+  int w = 0, h = 0;
+  SDL_GetRendererOutputSize(ren_, &w, &h);
+  std::vector<uint8_t> px((size_t)w * h * 4), png;
+  if (w > 0 && h > 0 && SDL_RenderReadPixels(ren_, nullptr, SDL_PIXELFORMAT_BGRA32, px.data(), w * 4) == 0 &&
+      EncodePng(px.data(), w, h, png)) {
+    const std::wstring file = Widen(shotDir_ + "\\" + s.name + ".png");
+    if (FILE* f = _wfopen(file.c_str(), L"wb")) {
+      fwrite(png.data(), 1, png.size(), f);
+      fclose(f);
+    }
+  } else {
+    Log("pictures: could not capture %s (%s)", s.name, SDL_GetError());
+  }
+  ++index;
+  return index >= count;
+}
+
 int App::Run() {
   std::string dir = AppDataDir();
+  if (demo_) {
+    dir += "\\demo";
+    CreateDirectoryW(Widen(AppDataDir()).c_str(), nullptr);
+    CreateDirectoryW(Widen(dir).c_str(), nullptr);
+    CreateDirectoryW(Widen(shotDir_).c_str(), nullptr);
+    DeleteFileW(Widen(dir + "\\client.ini").c_str());
+    DeleteFileW(Widen(dir + "\\host.ini").c_str());
+    LogInit(dir + "\\demo.log");
+    clientCfg_.Load(dir + "\\client.ini", kClientDefaults);
+    clientCfg_.Set("app_maximized", "0");
+    clientCfg_.Set("tray", "0");
+    clientCfg_.Set("last_version", LRD_VERSION_STRING);
+    clientCfg_.Set("update_check_startup", "0");
+    hostCfg_.Load(dir + "\\host.ini", kHostDefaults);
+    HostServer::SetPassword(hostCfg_, "example-password");
+    if (!InitWindow()) return 1;
+    SetupDemo();
+    while (!quit_) {
+      SDL_Event e;
+      while (SDL_PollEvent(&e)) {
+        if (e.type == SDL_QUIT) quit_ = true;
+      }
+      ImGui_ImplSDLRenderer2_NewFrame();
+      ImGui_ImplSDL2_NewFrame();
+      ImGui::NewFrame();
+      DrawUi();
+      ImGui::Render();
+      SDL_SetRenderDrawColor(ren_, 0, 0, 0, 255);
+      SDL_RenderClear(ren_);
+      ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(), ren_);
+      if (DemoStep()) quit_ = true;  // reads the finished frame back before it is shown
+      SDL_RenderPresent(ren_);
+      SDL_Delay(16);
+    }
+    Shutdown();
+    return 0;
+  }
   LogInit(dir + "\\luniremotedesk.log");
   clientCfg_.Load(dir + "\\client.ini", kClientDefaults);
   ReloadHostConfig();
@@ -1049,24 +1151,33 @@ int App::Run() {
       lastTriggerCheck = NowUs();
       wchar_t exe[MAX_PATH];
       GetModuleFileNameW(nullptr, exe, MAX_PATH);
-      std::wstring trigger = exe;
-      trigger = trigger.substr(0, trigger.find_last_of(L'\\') + 1) + L"run-selftest.txt";
-      if (GetFileAttributesW(trigger.c_str()) != INVALID_FILE_ATTRIBUTES && DeleteFileW(trigger.c_str()) && !streaming_) {
-        std::wstring cmd = L"\"" + std::wstring(exe) + L"\" --self-test";
+      std::wstring exeDir = exe;
+      exeDir = exeDir.substr(0, exeDir.find_last_of(L'\\') + 1);
+      // A file dropped next to the exe, or in the shared data folder (%ProgramData%\LuniRemoteDesk, which
+      // also works when the app is installed in Program Files), starts a built-in job without touching
+      // the window:  run-selftest.txt = the self-test,  run-screenshots.txt = pictures of every page.
+      auto dropped = [&](const wchar_t* name) {
+        bool found = false;
+        for (const std::wstring& folder : {exeDir, Widen(ProgramDataDir()) + L"\\"}) {
+          const std::wstring f = folder + name;
+          if (GetFileAttributesW(f.c_str()) != INVALID_FILE_ATTRIBUTES && DeleteFileW(f.c_str())) found = true;
+        }
+        return found;
+      };
+      auto launch = [&](const wchar_t* arg) {
+        std::wstring cmd = L"\"" + std::wstring(exe) + L"\" " + arg;
         STARTUPINFOW si{sizeof(si)};
         PROCESS_INFORMATION pi{};
-        if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
-          CloseHandle(pi.hThread);
-          CloseHandle(pi.hProcess);
-          selfTestStartedUs_ = NowUs();
-          Log("self-test started by run-selftest.txt");
-        }
+        if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) return false;
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        return true;
+      };
+      if (dropped(L"run-screenshots.txt") && launch(L"--screenshots")) Log("pictures started by run-screenshots.txt");
+      if (dropped(L"run-selftest.txt") && !streaming_ && launch(L"--self-test")) {
+        selfTestStartedUs_ = NowUs();
+        Log("self-test started by run-selftest.txt");
       }
-    }
-    if (hostMutex_ && hostStopEvent_ && WaitForSingleObject(hostStopEvent_, 0) == WAIT_OBJECT_0) {
-      Log("host: another LuniRemoteDesk copy asked to take over hosting");
-      StopHosting();
-      ReleaseHostRole();
     }
     SDL_Event e;
     bool newFrame = false;

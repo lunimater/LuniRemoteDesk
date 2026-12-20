@@ -328,7 +328,13 @@ void EndCard() {
   ImGui::Dummy(ImVec2(0, S(8)));
 }
 
-float ControlWidth() { return std::min(S(320), ImGui::GetContentRegionAvail().x * 0.42f); }
+// Width of the control column. Inside a Row's control this is that row's column width
+// (asking again there would otherwise take 42% of the column itself, far too narrow).
+static float gRowControlWidth = 0;
+float ControlWidth() {
+  if (gRowControlWidth > 0) return gRowControlWidth;
+  return std::min(S(320), ImGui::GetContentRegionAvail().x * 0.42f);
+}
 
 // Rows are laid out by hand (not a table) so dividers span the whole card and
 // the control column lines up on the right.
@@ -373,7 +379,9 @@ void Row(const char* title, const char* desc, const std::function<void()>& contr
   ImGui::PushID(title);
   ImGui::BeginGroup();
   ImGui::SetNextItemWidth(cw);
+  gRowControlWidth = cw;
   control();
+  gRowControlWidth = 0;
   if (note) {
     ImGui::PushFont(fSmall);
     ImGui::PushTextWrapPos(x0 + avail);

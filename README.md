@@ -8,6 +8,10 @@ A low-latency remote desktop for Windows, built for **120 fps** streaming over *
 > edges, read [Limitations](#limitations-to-know-about) and [SECURITY.md](SECURITY.md) before relying on it,
 > and please open an issue with the **Activity** log when something fails.
 
+**New here? Read the [illustrated guide](docs/GUIDE.md).**
+
+![The Computers page](docs/images/computers.png)
+
 ## Requirements
 
 - Windows 10 (2004 or later) or Windows 11, 64-bit, on both PCs.

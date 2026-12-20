@@ -174,7 +174,8 @@ void App::DrawSidebar() {
   else if (ts_.backend == "Running") line(P.good, "Tailscale connected");
   else line(P.bad, ts_.backend == "Stopped" ? "Tailscale turned off" : "Tailscale signed out");
   HostStatus hs = host_.Status();
-  if (serviceInstalled_) line(ServiceRunning() ? P.good : P.bad, ServiceRunning() ? "Hosting (Windows service)" : "Host service stopped");
+  if (serviceInstalled_ && !demo_) line(ServiceRunning() ? P.good : P.bad, ServiceRunning() ? "Hosting (Windows service)" : "Host service stopped");
+  else if (demo_) line(P.good, "Hosting on");
   else if (HostOwnedElsewhere()) line(P.warn, "Hosting in another copy");
   else if (hs.running) line(P.good, "Hosting on :" + std::to_string(hs.port));
   else line(P.muted, "Not hosting", true);
@@ -207,12 +208,14 @@ void App::DrawSidebar() {
 // ---------------------------------------------------------------- Computers
 
 void App::RefreshTailscale() {
+  if (demo_) return;
   if (tsLoading_) return;
   tsLoading_ = true;
   tsFuture_ = std::async(std::launch::async, [] { return TailscaleQuery(); });
 }
 
 void App::PollTailscale() {
+  if (demo_) return;
   if (tsLoading_ && tsFuture_.valid() && tsFuture_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
     std::string before = ts_.backend;
     ts_ = tsFuture_.get();
@@ -885,7 +888,7 @@ void App::DrawHostSettings() {
     ui::Row("Sharp text (4:4:4 colour)", "Allow full-resolution colour when the guest asks for it. NVIDIA GPUs only.",
             [&] { cfgui::Toggle(hostCfg_, "allow_444", true); });
     ui::Row("Host name", "The name guests see. Blank uses the computer name.",
-            [&] { cfgui::TextField(hostCfg_, "host_name", ComputerName().c_str()); });
+            [&] { cfgui::TextField(hostCfg_, "host_name", demo_ ? "MY-DESKTOP" : ComputerName().c_str()); });
     ui::EndRows();
     ui::EndCard();
 

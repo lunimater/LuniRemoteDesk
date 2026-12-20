@@ -28,6 +28,10 @@ struct Release {
 // Newest first. Add a block here with every release.
 const std::vector<Release>& Releases() {
   static const std::vector<Release> list = {
+      {"0.9.16", "Illustrated guide and a layout fix",
+       {"There is now an illustrated guide on GitHub (docs/GUIDE.md) that walks through setup, connecting, settings, phone access and updates.",
+        "Fixed the password fields under Hosting > Security, and a few buttons elsewhere, being squeezed so narrow that their text was cut off.",
+        "The app can save pictures of its own pages with made-up example devices (that is how the guide's pictures are made), and the files that start the self-test or the pictures also work when the app is installed in Program Files."}},
       {"0.9.13", "AV1",
        {"New video codec choice under Client > Video: AV1, H.265 or H.264. AV1 gives a slightly better picture at the same bitrate.",
         "AV1 needs recent graphics cards: NVIDIA RTX 40 or AMD RX 7000 series (or newer) on the host to encode, and NVIDIA RTX 30, AMD RX 6000 or Intel 11th gen (or newer) on the client to decode.",

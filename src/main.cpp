@@ -59,7 +59,7 @@ int main(int argc, char** argv) {
   // Desktop Duplication needs per-monitor DPI awareness for DuplicateOutput1.
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   timeBeginPeriod(1);
-  bool host = false, system = false, updated = false, tray = false;
+  bool host = false, system = false, updated = false, tray = false, shots = false;
   for (int i = 1; i < argc; ++i) {
     if (strcmp(argv[i], "--host") == 0) host = true;
     if (strcmp(argv[i], "--system") == 0) system = true;
@@ -69,6 +69,7 @@ int main(int argc, char** argv) {
       return td::RunDefaultMicHelper(ids);
     }
     if (strcmp(argv[i], "--updated") == 0) updated = true;
+    if (strcmp(argv[i], "--screenshots") == 0) shots = true;
     if (strcmp(argv[i], "--tray") == 0) tray = true;  // start hidden in the notification area
     if (strcmp(argv[i], "--add-firewall-rule") == 0) return td::RunAddFirewallRule();
     if (strcmp(argv[i], "--rollback") == 0) return td::RunElevatedUpdate(L"", true);
@@ -97,6 +98,12 @@ int main(int argc, char** argv) {
     }
   }
   if (host) return RunHeadlessHost(system && td::IsRunningAsSystem());
+  if (shots) {
+    // Pictures of every page with example data, for the documentation (see App::SetDemoShots).
+    td::App app;
+    app.SetDemoShots(td::AppDataDir() + "\\screenshots");  // next to the logs
+    return app.Run();
+  }
   // One window per Windows session: a second launch just brings the first one forward.
   HANDLE ui = nullptr;
   for (int i = 0; i < (updated ? 30 : 1); ++i) {  // after an update the old copy may still be exiting
