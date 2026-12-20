@@ -249,10 +249,12 @@ class App {
   std::future<std::string> testJob_;
   std::string testIp_;
   std::map<std::string, std::string> testResult_;
+  bool recErrorShown_ = false;
   bool shotPending_ = false, restartPending_ = false;
   uint64_t restartArmedUs_ = 0;
   long long historySize_ = -1;
   void SaveRemoteScreenshot();
+  void ToggleRecording();
   bool demo_ = false;
   std::string shotDir_;
   void SetupDemo();

@@ -71,6 +71,7 @@ void ClientSession::Start(const ClientOptions& opt, uint32_t userEventType) {
 }
 
 void ClientSession::Stop() {
+  recorder_.Stop();  // finishes the video file properly
   if (run_ && chan_ && state_ == ClientState::Streaming) {
     for (int i = 0; i < 3; ++i) SendControl(ControlKind::Bye);
   }
@@ -582,6 +583,7 @@ void ClientSession::NetLoop() {
               AudioHeader ah;
               memcpy(&ah, p, sizeof(ah));
               audio_.Push((AudioCodec)ah.codec, p + sizeof(ah), len - sizeof(ah));
+              if ((AudioCodec)ah.codec == AudioCodec::Opus) recorder_.OnAudio(p + sizeof(ah), len - sizeof(ah));
             }
             break;
           case PacketType::Control:
@@ -796,6 +798,15 @@ void ClientSession::OnVideo(const uint8_t* p, size_t n) {
 }
 
 void ClientSession::DeliverFrame(std::vector<uint8_t>&& data, bool key, int hevc, bool is444) {
+  {
+    int w, h;
+    {
+      std::lock_guard<std::mutex> lk(statsMu_);
+      w = stats_.width;
+      h = stats_.height;
+    }
+    recorder_.OnVideo(data.data(), data.size(), key, hevc, w, h);  // does nothing unless a recording is on
+  }
   std::lock_guard<std::mutex> lk(qMu_);
   if (queue_.size() >= 4 && !key) {
     // Decoder can't keep up: flush and resync on a keyframe.

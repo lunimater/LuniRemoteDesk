@@ -32,7 +32,8 @@ struct Case {
   bool chroma444;
   int dropPermille;
   bool optional;  // not every PC has this hardware: "not available" instead of "failed"
-  int approval = 0;  // 1: empty device list, must be let in and remembered; 2: another device is approved, must be refused
+  int approval = 0;
+  bool record = false;  // record a few seconds and read the file back  // 1: empty device list, must be let in and remembered; 2: another device is approved, must be refused
 };
 
 struct Outcome {
@@ -40,6 +41,7 @@ struct Outcome {
   int frames = 0;
   ClientStats stats;
   std::string encoder, message, approvedList;
+  int recordedFrames = -2, recW = 0, recH = 0;
   int targetKbps = 0;
 };
 
@@ -105,6 +107,8 @@ Outcome RunCase(const Case& c, const std::string& dir, uint32_t eventType) {
 
   const uint64_t start = NowUs();
   uint64_t streamingSince = 0;
+  bool recording = false;
+  const std::string recPath = dir + "\\selftest-recording.mkv";
   int framesAtDrop = 0;
   while (NowUs() - start < 12'000'000ull) {
     SDL_Event e;
@@ -123,9 +127,18 @@ Outcome RunCase(const Case& c, const std::string& dir, uint32_t eventType) {
         gTestDropPermille = c.dropPermille;
         framesAtDrop = o.frames;
       }
+      if (c.record && !recording && NowUs() - streamingSince > 1'500'000ull) {
+        DeleteFileW(Widen(recPath).c_str());
+        client.StartRecording(recPath);
+        recording = true;
+      }
       if (NowUs() - streamingSince > 7'000'000ull) break;
     }
     Sleep(5);
+  }
+  if (recording) {
+    client.StopRecording();
+    o.recordedFrames = CountRecordedFrames(recPath, &o.recW, &o.recH);
   }
   o.stats = client.Stats();
   o.encoder = host.Status().encoder;
@@ -182,6 +195,7 @@ int RunSelfTest() {
       {"Sharp text 4:4:4", "auto", false, false, true, 0, true},
       {"Device approval: first device", "auto", true, false, false, 0, false, 1},
       {"Device approval: unknown device", "auto", true, false, false, 0, false, 2},
+      {"Recording to a video file", "auto", true, false, false, 0, false, 0, true},
       {"3% of packets lost", "auto", true, false, false, 30, false},
       {"10% of packets lost", "auto", true, false, false, 100, false},
   };
@@ -208,16 +222,23 @@ int RunSelfTest() {
                       o.approvedList.find("127.0.0.1") == std::string::npos;
       verdict = ok ? "PASS (refused, as it should be)" : "FAIL";
       ++(ok ? passed : failed);
+    } else if (c.record) {
+      const bool ok = flowing && o.recordedFrames >= 120 && o.recW == o.stats.width && o.recH == o.stats.height;
+      verdict = ok ? "PASS" : "FAIL";
+      ++(ok ? passed : failed);
     } else if (flowing && wanted) { verdict = "PASS"; ++passed; }
     else if (c.optional && !wanted && (flowing || !o.connected)) { verdict = "NOT AVAILABLE on this PC"; ++unavailable; }
     else { verdict = "FAIL"; ++failed; }
     char line[700];
     snprintf(line, sizeof(line),
              "%-28s %s\r\n    encoder: %s | decoder: %s | %dx%d | frames shown: %d | %.0f fps | %.1f Mbps | loss seen: %.1f%% | "
-             "frames repaired: %llu | keyframe requests: %llu | bitrate target at the end: %d of 20 Mbps%s%s\r\n",
+             "frames repaired: %llu | keyframe requests: %llu | bitrate target at the end: %d of 20 Mbps%s%s%s\r\n",
              c.name, verdict, enc.empty() ? "-" : enc.c_str(), o.stats.decoder.empty() ? "-" : o.stats.decoder.c_str(), o.stats.width,
              o.stats.height, o.frames, o.stats.fps, o.stats.mbps, o.stats.lossPct, (unsigned long long)o.stats.framesRecovered,
-             (unsigned long long)o.stats.keyframeRequests, o.targetKbps / 1000, o.message.empty() ? "" : " | ", o.message.c_str());
+             (unsigned long long)o.stats.keyframeRequests, o.targetKbps / 1000, o.message.empty() ? "" : " | ", o.message.c_str(),
+             c.record ? (" | frames read back from the file: " + std::to_string(o.recordedFrames) + " at " + std::to_string(o.recW) + "x" +
+                         std::to_string(o.recH)).c_str()
+                      : "");
     write(line, true);
     Log("self-test: %s -> %s", c.name, verdict);
   }

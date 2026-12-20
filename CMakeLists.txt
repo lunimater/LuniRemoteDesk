@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(LuniRemoteDesk VERSION 0.9.19 LANGUAGES C CXX)
+project(LuniRemoteDesk VERSION 0.9.20 LANGUAGES C CXX)
 
 if(NOT WIN32)
   message(FATAL_ERROR "LuniRemoteDesk is a Windows application.")
@@ -53,7 +53,7 @@ if(NOT EXISTS "${FFMPEG_DIR}/include/libavcodec/avcodec.h")
 endif()
 add_library(ffmpeg INTERFACE)
 target_include_directories(ffmpeg INTERFACE "${FFMPEG_DIR}/include")
-foreach(lib avcodec avutil swscale swresample)
+foreach(lib avformat avcodec avutil swscale swresample)
   find_library(FFMPEG_${lib}_LIB NAMES ${lib} lib${lib}.dll.a PATHS "${FFMPEG_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
   target_link_libraries(ffmpeg INTERFACE ${FFMPEG_${lib}_LIB})
 endforeach()
@@ -79,6 +79,7 @@ add_executable(LuniRemoteDesk WIN32
   src/common/tailscale.cpp
   src/common/util.cpp
   src/client/mic_capture.cpp
+  src/client/recorder.cpp
   src/common/clipboard.cpp
   src/common/fec.cpp
   src/common/reliable.cpp

@@ -1723,6 +1723,12 @@ void App::DrawOverlay() {
     SetOverlay(false);
   }
   ImGui::SameLine();
+  if (ui::Button(client_.Recording() ? ICON_CIRCLE_CHECK "  Stop recording" : ICON_MONITOR_PLAY "  Record video",
+                 client_.Recording() ? ui::Btn::Danger : ui::Btn::Secondary)) {
+    ToggleRecording();
+    SetOverlay(false);
+  }
+  ImGui::SameLine();
   {
     const bool armed = restartArmedUs_ && NowUs() - restartArmedUs_ < 5'000'000ull;
     if (ui::Button(armed ? ICON_POWER "  Click again to restart the host" : ICON_POWER "  Restart host", armed ? ui::Btn::Danger : ui::Btn::Secondary)) {
@@ -1892,6 +1898,21 @@ void App::DrawLinkBadge() {
 
 void App::DrawUi() {
   PollUpdateJobs();
+  if (streaming_ && client_.Recording()) {
+    // A small red "recording" mark in the corner for as long as the video is being saved.
+    const double secs = client_.RecordingSeconds();
+    char b[48];
+    snprintf(b, sizeof(b), "REC  %d:%02d", (int)secs / 60, (int)secs % 60);
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    const ImVec2 p(S(18), S(14));
+    const ImVec2 ts = ui::fSmall->CalcTextSizeA(ui::fSmall->FontSize, FLT_MAX, 0, b);
+    dl->AddRectFilled(ImVec2(p.x - S(8), p.y - S(5)), ImVec2(p.x + S(20) + ts.x + S(8), p.y + ts.y + S(5)), IM_COL32(0, 0, 0, 150), S(8));
+    dl->AddCircleFilled(ImVec2(p.x + S(5), p.y + ts.y / 2), S(5), IM_COL32(235, 64, 64, 255));
+    dl->AddText(ui::fSmall, ui::fSmall->FontSize, ImVec2(p.x + S(18), p.y), IM_COL32(255, 255, 255, 235), b);
+  } else if (streaming_ && !client_.RecordingError().empty() && !recErrorShown_) {
+    recErrorShown_ = true;
+    Toast(client_.RecordingError(), 6000);
+  }
   ImGuiIO& io = ImGui::GetIO();
   if (streaming_) {
     if (client_.State() == ClientState::Connecting) DrawConnecting();

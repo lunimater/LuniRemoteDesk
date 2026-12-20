@@ -13,6 +13,7 @@
 #include "../common/crypto.h"
 #include "../common/net.h"
 #include "../common/protocol.h"
+#include "recorder.h"
 #include "../common/reliable.h"
 #include "audio_player.h"
 #include "video_decoder.h"
@@ -137,6 +138,12 @@ class ClientSession {
   int HostDisplays() const { return hostDisplays_; }   // monitors on the host the guest may switch between
   int HostDisplay() const { return hostDisplay_; }
   void SelectDisplay(int index);
+  // Record the session to an .mkv file (video as received, plus sound). Starts at the next full frame.
+  void StartRecording(const std::string& utf8Path) { recorder_.Start(utf8Path); RequestKeyframe(); }
+  void StopRecording() { recorder_.Stop(); }
+  bool Recording() { return recorder_.Active(); }
+  double RecordingSeconds() { return recorder_.Seconds(); }
+  std::string RecordingError() { return recorder_.Error(); }
   void SendCtrlAltDel() { SendControl(ControlKind::SendSas); }
   void RestartHost() { SendControl(ControlKind::RestartHost); }
 
@@ -198,6 +205,7 @@ class ClientSession {
   std::string hostMacs_, hostMic_, hostMicAs_;
   std::atomic<bool> hostMicRx_{false};
   bool hostFiles_ = false;
+  Recorder recorder_;
   std::atomic<int> hostDisplays_{1}, hostDisplay_{0};
   std::thread files_;
   std::mutex fileMu_;

@@ -469,6 +469,7 @@ void App::HandleEvent(const SDL_Event& e) {
         case SDLK_m: SetOverlay(!overlay_); return;
         case SDLK_q: Disconnect(); return;
         case SDLK_p: shotPending_ = true; return;            // picture of the remote screen
+        case SDLK_v: ToggleRecording(); return;              // video of the session
         case SDLK_DELETE: client_.SendCtrlAltDel(); return;  // Ctrl+Shift+Del -> Ctrl+Alt+Del on the host
         case SDLK_d:  // next monitor of the host
           if (client_.HostDisplays() > 1) {
@@ -842,6 +843,29 @@ std::string App::DevKey(const char* prefix, const std::string& id) {
 std::string App::Pref(const std::string& host, const char* key, const std::string& def) {
   const std::string own = clientCfg_.Get(DevKey("p_", host) + "_" + key);
   return own.empty() ? clientCfg_.Get(key, def) : own;
+}
+
+// Starts or stops recording the session into Videos > LuniRemoteDesk.
+void App::ToggleRecording() {
+  if (client_.Recording()) {
+    const double secs = client_.RecordingSeconds();
+    client_.StopRecording();
+    char b[160];
+    snprintf(b, sizeof(b), "Recording saved (%d:%02d) in Videos > LuniRemoteDesk", (int)secs / 60, (int)secs % 60);
+    Toast(b, 4000);
+    return;
+  }
+  wchar_t prof[MAX_PATH] = L"";
+  GetEnvironmentVariableW(L"USERPROFILE", prof, MAX_PATH);
+  const std::wstring dir = std::wstring(prof) + L"\\Videos\\LuniRemoteDesk";
+  CreateDirectoryW((std::wstring(prof) + L"\\Videos").c_str(), nullptr);
+  CreateDirectoryW(dir.c_str(), nullptr);
+  SYSTEMTIME t;
+  GetLocalTime(&t);
+  wchar_t name[96];
+  swprintf(name, 96, L"\\Remote %04d-%02d-%02d %02d.%02d.%02d.mkv", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+  client_.StartRecording(Narrow(dir + name));
+  Toast("Recording. Press Ctrl+Shift+V again to stop.", 3000);
 }
 
 void App::SaveRemoteScreenshot() {

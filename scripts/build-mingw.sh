@@ -62,7 +62,8 @@ if [ ! -f "$PREFIX/lib/libavcodec.a" ]; then
       --pkg-config=pkg-config --pkg-config-flags=--static --enable-static --disable-shared --disable-programs --disable-doc \
       --disable-network --disable-autodetect --disable-everything --enable-avcodec --enable-avutil --enable-swscale \
       --enable-swresample --enable-ffnvcodec --enable-nvenc --enable-amf --enable-mediafoundation --enable-d3d11va \
-      --enable-libopus --enable-w32threads \
+      --enable-libopus --enable-w32threads --enable-avformat --enable-muxer=matroska --enable-demuxer=matroska \
+      --enable-protocol=file \
       --enable-encoder='h264_nvenc,hevc_nvenc,av1_nvenc,h264_amf,hevc_amf,av1_amf,h264_mf,hevc_mf,libopus' \
       --enable-decoder='h264,hevc,av1,opus,libopus' \
       --enable-hwaccel='h264_d3d11va,hevc_d3d11va,av1_d3d11va,h264_d3d11va2,hevc_d3d11va2,av1_d3d11va2' --enable-parser='h264,hevc,av1,opus' \
@@ -93,7 +94,7 @@ fail=0; for p in "${pids[@]}"; do wait "$p" || fail=1; done
 [ "$fail" = 0 ] || { echo "compile failed" >&2; exit 1; }
 
 x86_64-w64-mingw32-windres -I "$ROOT/src" -I "$ROOT/resources" "$ROOT/resources/luniremotedesk.rc" -O coff -o "$OBJ/rc.o"
-FFLIBS=$(PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig" PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig" pkg-config --static --libs libavcodec libswscale libswresample libavutil | sed 's/-L[^ ]*//g')
+FFLIBS=$(PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig" PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig" pkg-config --static --libs libavformat libavcodec libswscale libswresample libavutil | sed 's/-L[^ ]*//g')
 $CXX -O2 -mwindows -static -o "$OUT/LuniRemoteDesk.exe" "$OBJ"/*.o -L"$PREFIX/lib" -lmingw32 -lSDL2main -lSDL2 $FFLIBS -lopus \
   -ld3d11 -ldxgi -lws2_32 -liphlpapi -lbcrypt -lcrypt32 -lwinmm -lole32 -loleaut32 -luser32 -lgdi32 -lshell32 -ladvapi32 \
   -lwtsapi32 -lcomdlg32 -luuid -lsetupapi -limm32 -lversion -lmfplat -lmfuuid -lstrmiids -lwindowscodecs -lwinhttp

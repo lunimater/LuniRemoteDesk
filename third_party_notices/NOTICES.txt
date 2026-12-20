@@ -3,7 +3,7 @@ the full licence texts are in the linked repositories and must be kept with redi
 
 Statically linked into LuniRemoteDesk.exe
 -----------------------------------------
-FFmpeg 7.1 (libavcodec, libavutil, libswscale, libswresample)
+FFmpeg 7.1 (libavcodec, libavformat, libavutil, libswscale, libswresample)
     Licence: GNU Lesser General Public License 2.1 or later
     https://ffmpeg.org  -  source: https://github.com/FFmpeg/FFmpeg (tag n7.1)
     Built without GPL or non-free parts; the exact configuration is in scripts/build-mingw.sh.
