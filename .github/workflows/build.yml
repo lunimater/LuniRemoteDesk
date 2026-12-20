@@ -49,7 +49,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ver=$(awk '/LRD_VERSION_MAJOR/{a=$3} /LRD_VERSION_MINOR/{b=$3} /LRD_VERSION_PATCH/{c=$3} END{print a"."b"."c}' src/version.h)
+          ver=$(awk '$1=="#define" && $2=="LRD_VERSION_MAJOR"{a=$3} $1=="#define" && $2=="LRD_VERSION_MINOR"{b=$3} $1=="#define" && $2=="LRD_VERSION_PATCH"{c=$3} END{print a"."b"."c}' src/version.h)
           tag="v$ver"
           files="LuniRemoteDesk-win64.zip LuniRemoteDesk-win64.zip.sha256"
           if gh release view "$tag" >/dev/null 2>&1; then
