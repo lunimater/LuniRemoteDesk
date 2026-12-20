@@ -1,0 +1,50 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # needed to attach the zip to a release
+
+jobs:
+  windows-exe:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the MinGW-w64 toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-mingw-w64-x86-64-posix mingw-w64-tools cmake nasm pkg-config git zip
+      - name: Cache dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            build-mingw/deps
+            build-mingw/prefix
+          key: deps-${{ hashFiles('scripts/build-mingw.sh') }}
+      - name: Build
+        run: scripts/build-mingw.sh
+      - name: Package
+        run: |
+          mkdir -p pkg/LuniRemoteDesk
+          cp out/LuniRemoteDesk.exe README.md LICENSE SECURITY.md CHANGELOG.md pkg/LuniRemoteDesk/
+          cp -r third_party_notices pkg/LuniRemoteDesk/
+          (cd pkg && zip -qr ../LuniRemoteDesk-win64.zip LuniRemoteDesk)
+          sha256sum LuniRemoteDesk-win64.zip > LuniRemoteDesk-win64.zip.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LuniRemoteDesk-win64
+          path: |
+            LuniRemoteDesk-win64.zip
+            LuniRemoteDesk-win64.zip.sha256
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --title "LuniRemoteDesk ${GITHUB_REF_NAME#v}" --generate-notes \
+            LuniRemoteDesk-win64.zip LuniRemoteDesk-win64.zip.sha256

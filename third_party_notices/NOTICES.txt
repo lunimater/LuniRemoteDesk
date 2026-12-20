@@ -1,0 +1,31 @@
+LuniRemoteDesk includes or links the following third-party work. Each stays under its own licence;
+the full licence texts are in the linked repositories and must be kept with redistributed copies.
+
+Statically linked into LuniRemoteDesk.exe
+-----------------------------------------
+FFmpeg 7.1 (libavcodec, libavutil, libswscale, libswresample)
+    Licence: GNU Lesser General Public License 2.1 or later
+    https://ffmpeg.org  -  source: https://github.com/FFmpeg/FFmpeg (tag n7.1)
+    Built without GPL or non-free parts; the exact configuration is in scripts/build-mingw.sh.
+    The LGPL lets you replace this library: the complete source of LuniRemoteDesk and the build
+    script are published, so you can rebuild the exe against a modified FFmpeg.
+SDL 2.30.10                     zlib licence            https://github.com/libsdl-org/SDL
+Opus 1.5.2                      BSD 3-clause            https://github.com/xiph/opus
+Dear ImGui 1.91.5               MIT                     https://github.com/ocornut/imgui
+ViGEmClient                     MIT                     https://github.com/nefarius/ViGEmClient
+QR Code generator (Project Nayuki)  MIT                 https://www.nayuki.io/page/qr-code-generator-library
+NVIDIA Video Codec SDK headers (nv-codec-headers n12.2.72.0)   MIT   https://github.com/FFmpeg/nv-codec-headers
+AMD Advanced Media Framework headers (AMF 1.5.3)               MIT   https://github.com/GPUOpen-LibrariesAndSDKs/AMF
+MinGW-w64 runtime               Zope Public License 2.1 and others   https://www.mingw-w64.org
+GCC runtime libraries (libstdc++, libgcc, winpthreads)         GPL 3 with the GCC Runtime Library Exception / MIT
+
+Embedded assets
+---------------
+Inter typeface                  SIL Open Font License 1.1   https://github.com/rsms/inter
+Lucide icons                    ISC License                 https://lucide.dev
+
+Used at run time, not included
+------------------------------
+Tailscale, ViGEmBus, VB-CABLE and Steam are separate products installed by the user. LuniRemoteDesk is
+not affiliated with or endorsed by their makers. H.264 and H.265 encoding is done by the encoder in the
+graphics card or by the encoders that come with Windows.
