@@ -28,6 +28,12 @@ struct Release {
 // Newest first. Add a block here with every release.
 const std::vector<Release>& Releases() {
   static const std::vector<Release> list = {
+      {"0.9.13", "AV1",
+       {"New video codec choice under Client > Video: AV1, H.265 or H.264. AV1 gives a slightly better picture at the same bitrate.",
+        "AV1 needs recent graphics cards: NVIDIA RTX 40 or AMD RX 7000 series (or newer) on the host to encode, and NVIDIA RTX 30, AMD RX 6000 or Intel 11th gen (or newer) on the client to decode.",
+        "If the host can't encode AV1, or the client turns out not to decode it, the stream switches to H.265 by itself. H.265 stays the default.",
+        "Hosting > Video & Audio has an AV1 switch, and the self-test has an AV1 check.",
+        "Phone/web access and Sharp text (4:4:4) keep using H.264. Install on both PCs to use AV1; older versions still connect and get H.264."}},
       {"0.9.12", "First public release",
        {"LuniRemoteDesk is now on GitHub: github.com/lunimater/LuniRemoteDesk. Releases, source code and the place to report problems are there.",
         "The app checks that page for new versions at startup and offers them under Updates. Nothing installs without you pressing Install. To switch the check off, turn off \"Check at startup\" under Updates > Where to look.",

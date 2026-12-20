@@ -59,7 +59,7 @@ struct WakeMsg {
   uint8_t mac[4][6];
 };
 
-enum class VideoCodec : uint8_t { H264 = 0, HEVC = 1 };
+enum class VideoCodec : uint8_t { H264 = 0, HEVC = 1, AV1 = 2 };
 enum class AudioCodec : uint8_t { Opus = 0, PCM16 = 1 };
 
 #pragma pack(push, 1)
@@ -205,6 +205,7 @@ enum class ControlKind : uint8_t {
   GamepadRumble = 8,       // host -> client: value1 = pad index, value2 = large<<8 | small
   GamepadUnavailable = 9,  // host -> client: ViGEmBus driver missing on the host
   BitrateInfo = 10,        // host -> client: value1 = current target kbps, value2 = width<<16 | height
+  CodecFallback = 12,      // client -> host: "I can't decode AV1 on this PC, send H.265/H.264 instead"
   KeepAlive = 11,          // host -> client while the guest is silent: "still here, session kept"
 };
 

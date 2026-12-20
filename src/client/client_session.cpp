@@ -488,7 +488,7 @@ bool ClientSession::Handshake() {
   AuthMsg auth{};
   HandshakeMac(pwKey, "td-client", hello.clientNonce, ch.hostNonce, auth.proof);
   auth.request.fps = (uint16_t)opt_.fps;
-  auth.request.codec = opt_.hevc ? 1 : 0;
+  auth.request.codec = opt_.av1 ? 2 : opt_.hevc ? 1 : 0;
   auth.request.audioCodec = (uint8_t)opt_.audio;
   auth.request.maxBitrateKbps = (uint32_t)opt_.maxBitrateKbps;
   auth.request.maxWidth = (uint16_t)opt_.maxWidth;
@@ -734,7 +734,7 @@ void ClientSession::OnVideo(const uint8_t* p, size_t n) {
     f.fecPct = vh.fecPct;
     f.key = vh.flags & kVideoKeyframe;
     f.is444 = vh.flags & kVideo444;
-    f.hevc = vh.codec == 1;
+    f.codec = vh.codec;
     f.data.assign((size_t)vh.fragCount * kVideoChunk, 0);
     f.have.assign(vh.fragCount, false);
     f.firstUs = NowUs();
@@ -768,7 +768,8 @@ void ClientSession::OnVideo(const uint8_t* p, size_t n) {
   // Frame complete. Every P-frame depends on the previous one, so a gap
   // means we must wait for the keyframe we're about to ask for.
   bool contiguous = lastDelivered_ == 0 || vh.frameId == lastDelivered_ + 1;
-  bool key = f.key, hevc = f.hevc, is444 = f.is444;
+  bool key = f.key, is444 = f.is444;
+  int hevc = f.codec;
   std::vector<uint8_t> frame = std::move(f.data);
   frame.resize(f.size);
   uint32_t id = vh.frameId;
@@ -786,7 +787,7 @@ void ClientSession::OnVideo(const uint8_t* p, size_t n) {
   DeliverFrame(std::move(frame), key, hevc, is444);
 }
 
-void ClientSession::DeliverFrame(std::vector<uint8_t>&& data, bool key, bool hevc, bool is444) {
+void ClientSession::DeliverFrame(std::vector<uint8_t>&& data, bool key, int hevc, bool is444) {
   std::lock_guard<std::mutex> lk(qMu_);
   if (queue_.size() >= 4 && !key) {
     // Decoder can't keep up: flush and resync on a keyframe.
@@ -803,7 +804,8 @@ void ClientSession::DeliverFrame(std::vector<uint8_t>&& data, bool key, bool hev
 void ClientSession::DecodeLoop() {
   SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
   VideoDecoder dec;
-  int decHevc = -1, dec444 = -1;
+  int decHevc = -1, dec444 = -1, av1KeyFails = 0;
+  bool av1Refused = false;
   while (run_) {
     EncodedFrame ef;
     {
@@ -813,20 +815,37 @@ void ClientSession::DecodeLoop() {
       ef = std::move(queue_.front());
       queue_.pop_front();
     }
-    if ((int)ef.hevc != decHevc || (int)ef.is444 != dec444) {
+    if (ef.codec == 2 && av1Refused) continue;  // waiting for the host to switch away from AV1
+    if (ef.codec != decHevc || (int)ef.is444 != dec444) {
       if (!ef.key) continue;
       // 4:4:4 can't be decoded by GPUs through D3D11: use all CPU cores instead.
-      if (!dec.Init(ef.hevc, opt_.hardwareDecode && !ef.is444)) {
+      // AV1 is the opposite: it is decoded by the GPU only.
+      if (!dec.Init(ef.codec, (opt_.hardwareDecode || ef.codec == 2) && !ef.is444)) {
+        if (ef.codec == 2) {
+          Log("client: this PC cannot decode AV1; asking the host for H.265/H.264");
+          av1Refused = true;
+          SendControl(ControlKind::CodecFallback);
+          continue;
+        }
         Fail("No decoder available for this stream.");
         break;
       }
-      decHevc = ef.hevc;
+      av1KeyFails = 0;
+      decHevc = ef.codec;
       dec444 = ef.is444;
       std::lock_guard<std::mutex> lk(statsMu_);
       stats_.decoder = dec.Name();
     }
     uint64_t t0 = NowUs();
     AVFrame* f = dec.Decode(ef.data.data(), ef.data.size());
+    if (!f && ef.codec == 2 && ef.key && ++av1KeyFails >= 2) {
+      // The decoder opened but the graphics card has no AV1 support: full frames keep failing.
+      Log("client: AV1 frames do not decode on this PC; asking the host for H.265/H.264");
+      av1Refused = true;
+      decHevc = -1;
+      SendControl(ControlKind::CodecFallback);
+      continue;
+    }
     if (!f) continue;
     decodeUsTotal_ += NowUs() - t0;
     ++framesDecoded_;

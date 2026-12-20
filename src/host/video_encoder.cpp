@@ -105,6 +105,7 @@ bool VideoEncoder::Init(ID3D11Device* dev, ID3D11DeviceContext* ctx, const Encod
     if (wants("intel")) list.push_back({hevc ? "hevc_mf" : "h264_mf", false, hevc});
     if (!hevc && wants("software")) list.push_back({"h264_mf@cpu", false, false});
   };
+  av1_ = false;
   if (s.chroma444 && wants("nvidia")) {
     hevc_ = false;
     if (TryOpen("h264_nvenc", true, true)) {
@@ -112,6 +113,22 @@ bool VideoEncoder::Init(ID3D11Device* dev, ID3D11DeviceContext* ctx, const Encod
       return true;
     }
     Log("encoder: 4:4:4 needs an NVIDIA GPU on the host; using normal 4:2:0 colour");
+  }
+  if (s.av1) {
+    // AV1 exists only in hardware here, so a GPU without it just moves on to H.265/H.264 below.
+    struct { const char* name; const char* vendor; bool gpu; } av1s[] = {
+        {"av1_nvenc", "nvidia", true}, {"av1_amf", "amd", true}, {"av1_nvenc", "nvidia", false}, {"av1_amf", "amd", false}};
+    for (auto& a : av1s) {
+      if (!wants(a.vendor)) continue;
+      hevc_ = false;
+      if (TryOpen(a.name, a.gpu)) {
+        av1_ = true;
+        Log("encoder: %s (%s input) %dx%d@%d %d kbps", a.name, a.gpu ? "D3D11 zero-copy" : "NV12", s_.width, s_.height, s_.fps,
+            s_.bitrateKbps);
+        return true;
+      }
+    }
+    Log("encoder: no AV1 encoder in this PC's graphics card; using H.265/H.264");
   }
   if (s.hevc) add(true);
   add(false);

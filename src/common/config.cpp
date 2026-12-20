@@ -40,6 +40,8 @@ bandwidth_mbps=50
 quality=balanced
 # Allow H.265 when the client asks for it (falls back to H.264).
 allow_hevc=1
+# Allow AV1 when the client asks for it (needs a recent GPU; falls back to H.265).
+allow_av1=1
 # Video encoder: auto | nvidia | amd | intel | software
 encoder=auto
 # Index of the display to capture (see Settings > Host for the list).

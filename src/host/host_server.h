@@ -129,6 +129,7 @@ class HostServer {
   uint32_t lastInputSeq_ = 0;
   int fps_ = 60, maxKbps_ = 50000;
   bool hevc_ = true;
+  std::atomic<bool> av1_{false}, encoderReset_{false};
   AudioCodec audioCodec_ = AudioCodec::Opus;
   std::atomic<int> targetKbps_{20000};
   std::atomic<int> maxW_{0}, maxH_{0};  // client's requested max stream size

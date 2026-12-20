@@ -520,8 +520,12 @@ void App::DrawClientSettings() {
       cfgui::Combo(clientCfg_, "bandwidth_mbps", {{"0", "Host default"}, {"10", "10 Mbps"}, {"20", "20 Mbps"},
                    {"30", "30 Mbps"}, {"50", "50 Mbps"}, {"80", "80 Mbps"}, {"100", "100 Mbps"}, {"150", "150 Mbps"}}, "0");
     });
-    ui::Row("H.265 (HEVC)", "Better quality per bit. Falls back to H.264 if either PC can't do it.",
-            [&] { cfgui::Toggle(clientCfg_, "hevc", true); });
+    ui::Row("Video codec", "H.265 works on almost every PC. AV1 gives a slightly better picture at the same bitrate but "
+            "needs recent graphics cards: NVIDIA RTX 40 or AMD RX 7000 on the host, and RTX 30, RX 6000 or Intel 11th "
+            "gen on this PC. If either PC can't do the one you pick, the next one down is used automatically.", [&] {
+      if (clientCfg_.Get("codec").empty()) clientCfg_.Set("codec", clientCfg_.GetBool("hevc", true) ? "hevc" : "h264");
+      cfgui::Combo(clientCfg_, "codec", {{"av1", "AV1"}, {"hevc", "H.265 (HEVC)"}, {"h264", "H.264"}}, "hevc");
+    });
     ui::Row("Sharp text (4:4:4 colour)", "Sends colour at full resolution, so small text and thin lines stay crisp. "
             "Needs an NVIDIA GPU on the host, and this PC decodes on its CPU, so it suits desktop work at 60 fps "
             "more than fast games. Applies on next connect.", [&] { cfgui::Toggle(clientCfg_, "sharp_text", false); });
@@ -874,6 +878,8 @@ void App::DrawHostSettings() {
                    {"intel", "Intel (Media Foundation)"}, {"software", "Software (no GPU)"}}, "auto");
     });
     ui::Row("H.265 (HEVC)", "Allow H.265 when the guest asks for it.", [&] { cfgui::Toggle(hostCfg_, "allow_hevc", true); });
+    ui::Row("AV1", "Allow AV1 when the guest asks for it. Needs an NVIDIA RTX 40 or AMD RX 7000 series card or newer; "
+            "otherwise H.265 is used.", [&] { cfgui::Toggle(hostCfg_, "allow_av1", true); });
     ui::Row("Constant frame rate", "Keep sending frames when the screen is still. Smoother, but more GPU and network load.",
             [&] { cfgui::Toggle(hostCfg_, "constant_fps", false); });
     ui::Row("Sharp text (4:4:4 colour)", "Allow full-resolution colour when the guest asks for it. NVIDIA GPUs only.",

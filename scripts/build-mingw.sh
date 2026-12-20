@@ -63,9 +63,9 @@ if [ ! -f "$PREFIX/lib/libavcodec.a" ]; then
       --disable-network --disable-autodetect --disable-everything --enable-avcodec --enable-avutil --enable-swscale \
       --enable-swresample --enable-ffnvcodec --enable-nvenc --enable-amf --enable-mediafoundation --enable-d3d11va \
       --enable-libopus --enable-w32threads \
-      --enable-encoder='h264_nvenc,hevc_nvenc,h264_amf,hevc_amf,h264_mf,hevc_mf,libopus' \
-      --enable-decoder='h264,hevc,opus,libopus' \
-      --enable-hwaccel='h264_d3d11va,hevc_d3d11va,h264_d3d11va2,hevc_d3d11va2' --enable-parser='h264,hevc,opus' \
+      --enable-encoder='h264_nvenc,hevc_nvenc,av1_nvenc,h264_amf,hevc_amf,av1_amf,h264_mf,hevc_mf,libopus' \
+      --enable-decoder='h264,hevc,av1,opus,libopus' \
+      --enable-hwaccel='h264_d3d11va,hevc_d3d11va,av1_d3d11va,h264_d3d11va2,hevc_d3d11va2,av1_d3d11va2' --enable-parser='h264,hevc,av1,opus' \
       --extra-cflags="-I$PREFIX/include" >/dev/null
     make -j"$JOBS" >/dev/null && make install >/dev/null )
 fi

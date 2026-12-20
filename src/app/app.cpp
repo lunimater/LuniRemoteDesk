@@ -237,7 +237,12 @@ void App::Connect(const std::string& host) {
   o.matchResolution = clientCfg_.Get("host_resolution", "keep") == "match";
   o.chroma444 = clientCfg_.GetBool("sharp_text", false);
   o.clipboard = clientCfg_.GetBool("clipboard_sync", true);
-  o.hevc = clientCfg_.GetBool("hevc", true);
+  {
+    // "codec" replaced the old on/off "hevc" setting.
+    const std::string codec = clientCfg_.Get("codec", clientCfg_.GetBool("hevc", true) ? "hevc" : "h264");
+    o.av1 = codec == "av1";
+    o.hevc = codec != "h264";
+  }
   o.hardwareDecode = clientCfg_.Get("decoder", "auto") != "software";
   o.audio = clientCfg_.Get("audio_codec", "opus") == "pcm" ? AudioCodec::PCM16 : AudioCodec::Opus;
   client_.Start(o, frameEvent_);

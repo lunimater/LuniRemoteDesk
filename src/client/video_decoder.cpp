@@ -60,10 +60,12 @@ static AVFrame* Yuv444ToBgra(const AVFrame* f) {
   return out;
 }
 
-bool VideoDecoder::Init(bool hevc, bool allowHardware) {
+bool VideoDecoder::Init(int hevc, bool allowHardware) {
   Shutdown();
-  const AVCodec* codec = avcodec_find_decoder(hevc ? AV_CODEC_ID_HEVC : AV_CODEC_ID_H264);
+  const bool av1 = hevc == 2;
+  const AVCodec* codec = avcodec_find_decoder(av1 ? AV_CODEC_ID_AV1 : hevc ? AV_CODEC_ID_HEVC : AV_CODEC_ID_H264);
   if (!codec) return false;
+  if (av1 && !allowHardware) return false;  // there is no software AV1 decoder in this build
   c_ = avcodec_alloc_context3(codec);
   c_->flags |= AV_CODEC_FLAG_LOW_DELAY;
   c_->flags2 |= AV_CODEC_FLAG2_FAST;
@@ -77,11 +79,15 @@ bool VideoDecoder::Init(bool hevc, bool allowHardware) {
   }
   if (avcodec_open2(c_, codec, nullptr) < 0) {
     Shutdown();
-    if (allowHardware) return Init(hevc, false);
+    if (allowHardware && !av1) return Init(hevc, false);
+    return false;
+  }
+  if (av1 && !hw_) {
+    Shutdown();
     return false;
   }
   pkt_ = av_packet_alloc();
-  name_ = std::string(hevc ? "HEVC" : "H.264") + (hw_ ? " (D3D11VA hardware)" : " (software)");
+  name_ = std::string(av1 ? "AV1" : hevc ? "HEVC" : "H.264") + (hw_ ? " (D3D11VA hardware)" : " (software)");
   Log("client: decoder %s", name_.c_str());
   return true;
 }

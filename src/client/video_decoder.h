@@ -16,7 +16,7 @@ namespace td {
 class VideoDecoder {
  public:
   ~VideoDecoder() { Shutdown(); }
-  bool Init(bool hevc, bool allowHardware);
+  bool Init(int codec, bool allowHardware);  // codec: VideoCodec value (0 H.264, 1 H.265, 2 AV1)
   void Shutdown();
   // Returns a newly allocated frame (caller frees with av_frame_free) or null.
   AVFrame* Decode(const uint8_t* data, size_t len);

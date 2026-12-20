@@ -44,7 +44,7 @@ SendInput ◄── input ◄──────────┼──── UDP, 
 - **Up to 240 fps** (120 by default). Capture stays on the GPU: on NVIDIA and AMD the captured D3D11 texture
   goes straight into the hardware encoder, with no CPU copy. Intel GPUs are used through Windows' Media
   Foundation encoders; a software encoder is the last resort.
-- **H.265 or H.264**, CBR with a two-frame VBV, no B-frames, keyframes only on request (so loss recovery is
+- **AV1, H.265 or H.264**, CBR with a two-frame VBV, no B-frames, keyframes only on request (so loss recovery is
   fast without periodic I-frame spikes).
 - **Tailscale support.**
   - The Computers page lists your tailnet devices with online status, from `tailscale status`.
@@ -80,8 +80,8 @@ SendInput ◄── input ◄──────────┼──── UDP, 
 
 | Host GPU | Encoder used | Notes |
 |---|---|---|
-| NVIDIA | NVENC, zero-copy | The tested path. Also the only one with 4:4:4 "sharp text". |
-| AMD | AMF, zero-copy | Implemented, **not yet tested on real hardware**. |
+| NVIDIA | NVENC, zero-copy | The tested path. Also the only one with 4:4:4 "sharp text". AV1 on RTX 40 series and newer. |
+| AMD | AMF | Runs in the self-test on one PC through the CPU-conversion path; zero-copy is **not yet tested**. AV1 on RX 7000 series and newer (untested). |
 | Intel | Media Foundation (the GPU's encoder through Windows) | Implemented, **not yet tested**. The picture is converted on the CPU first, so expect more CPU load and lower frame rates at high resolutions than on NVIDIA/AMD. |
 | None | Media Foundation software encoder (H.264) | Works anywhere, uses the processor. Fine for desktop work, not for 120 fps. |
 

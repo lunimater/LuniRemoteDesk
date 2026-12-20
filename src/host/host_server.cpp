@@ -140,6 +140,7 @@ bool HostServer::BeginWebSession(WebSession* ws, int maxW, int maxH, int fps, st
   maxKbps_ = std::max(2000, cfg_.GetInt("web_bitrate_mbps", 20) * 1000);
   targetKbps_ = maxKbps_;
   hevc_ = false;  // H.264 decodes in every browser
+  av1_ = false;
   maxW_ = std::clamp(maxW, 0, 7680);
   maxH_ = std::clamp(maxH, 0, 4320);
   audioCodec_ = AudioCodec::Opus;
@@ -428,7 +429,9 @@ void HostServer::StartSession(const Endpoint& from, const AuthMsg& auth) {
   if (rq.maxBitrateKbps) maxKbps_ = std::min<int>(maxKbps_, (int)rq.maxBitrateKbps);
   maxKbps_ = std::max(maxKbps_, 2000);
   targetKbps_ = maxKbps_;
-  hevc_ = rq.codec == (uint8_t)VideoCodec::HEVC && cfg_.GetBool("allow_hevc", true);
+  // A guest that asks for AV1 gets H.265 if AV1 isn't possible here, and H.264 after that.
+  av1_ = rq.codec == (uint8_t)VideoCodec::AV1 && cfg_.GetBool("allow_av1", true);
+  hevc_ = rq.codec >= (uint8_t)VideoCodec::HEVC && cfg_.GetBool("allow_hevc", true);
   maxW_ = rq.maxWidth;
   maxH_ = rq.maxHeight;
   audioCodec_ = (AudioCodec)rq.audioCodec;
@@ -455,7 +458,7 @@ void HostServer::StartSession(const Endpoint& from, const AuthMsg& auth) {
   SendPlain(from, PacketType::Welcome, &welcome_, sizeof(welcome_));
   Log("host: guest asks for at most %dx%d (0 = native)", (int)maxW_, (int)maxH_);
   Log("host: %s connected from %s (%d fps, %s, up to %d Mbps)", guestName_.c_str(), from.ToString().c_str(),
-      fps_, hevc_ ? "HEVC" : "H.264", maxKbps_ / 1000);
+      fps_, av1_ ? "AV1" : hevc_ ? "HEVC" : "H.264", maxKbps_ / 1000);
   BeginCommon();
 }
 
@@ -773,6 +776,14 @@ void HostServer::HandleControl(const ControlMsg& m) {
     case ControlKind::RequestKeyframe:
       keyRequested_ = true;
       break;
+    case ControlKind::CodecFallback:
+      if (av1_) {
+        Log("host: the guest's PC cannot decode AV1; switching to %s", hevc_ ? "H.265" : "H.264");
+        av1_ = false;
+        encoderReset_ = true;
+        keyRequested_ = true;
+      }
+      break;
     case ControlKind::Ping: {
       ControlMsg r = m;
       r.kind = (uint8_t)ControlKind::Pong;
@@ -1076,13 +1087,14 @@ void HostServer::VideoLoop() {
     } else if (!wantScale && scaler.Ready()) {
       scaler.Shutdown();
     }
-    if (!enc.Name().size() || enc.Width() != outW || enc.Height() != outH) {
+    if (!enc.Name().size() || enc.Width() != outW || enc.Height() != outH || encoderReset_.exchange(false)) {
       EncoderSettings es;
       es.width = outW;
       es.height = outH;
       es.fps = fps_;
       es.bitrateKbps = targetKbps_ * 100 / (100 + fecPct_);
       es.hevc = hevc_;
+      es.av1 = av1_;
       es.vendor = cfg_.Get("encoder", "auto");
       es.chroma444 = (reqFlags_ & kStream444) && !web_ && cfg_.GetBool("allow_444", true);
       es.quality = quality == "lowlatency" ? EncodeQuality::LowLatency
@@ -1147,7 +1159,7 @@ void HostServer::VideoLoop() {
       const int fecPct = appliedFec > 0 ? appliedFec : 0;
       vh.fecPct = (uint8_t)fecPct;
       const int parityTotal = fec::TotalParity(count, fecPct);
-      vh.codec = enc.IsHevc() ? 1 : 0;
+      vh.codec = (uint8_t)enc.Codec();
       vh.width = (uint16_t)enc.Width();
       vh.height = (uint16_t)enc.Height();
       vh.hostTimeUs = now;

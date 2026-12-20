@@ -23,6 +23,9 @@ enum class EncodeQuality { LowLatency = 0, Balanced = 1, Quality = 2 };
 struct EncoderSettings {
   int width = 0, height = 0, fps = 60, bitrateKbps = 20000;
   bool hevc = true;
+  // AV1: better picture per bit than H.265, but needs a recent GPU on both ends
+  // (encode: NVIDIA RTX 40 or AMD RX 7000 and newer). Falls back to H.265/H.264.
+  bool av1 = false;
   // Full-resolution colour for sharp text. Needs an NVIDIA encoder; sent as
   // H.264 High 4:4:4 in several slices so the client can decode it on
   // several CPU cores without added delay (GPUs can't decode 4:4:4 via D3D11).
@@ -46,6 +49,8 @@ class VideoEncoder {
   void SetBitrate(int kbps);
   const std::string& Name() const { return name_; }
   bool IsHevc() const { return hevc_; }
+  bool IsAv1() const { return av1_; }
+  int Codec() const { return av1_ ? 2 : hevc_ ? 1 : 0; }  // VideoCodec value
   bool Is444() const { return is444_; }
   int Width() const { return s_.width; }
   int Height() const { return s_.height; }
@@ -66,6 +71,7 @@ class VideoEncoder {
   AVPacket* pkt_ = nullptr;
   bool gpu_ = false;
   bool hevc_ = false;
+  bool av1_ = false;
   bool is444_ = false;
   bool firstFrame_ = true;
   int64_t pts_ = 0;

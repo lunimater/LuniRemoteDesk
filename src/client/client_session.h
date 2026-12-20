@@ -31,6 +31,7 @@ struct ClientOptions {
   int maxBitrateKbps = 0;    // 0 = host decides
   int maxWidth = 0, maxHeight = 0;  // 0 = host's native resolution
   bool hevc = true;
+  bool av1 = false;          // ask for AV1 (host falls back to H.265/H.264 if it can't)
   bool hardwareDecode = true;
   AudioCodec audio = AudioCodec::Opus;
   bool clipboard = true;         // keep both clipboards in sync
@@ -74,7 +75,8 @@ struct PendingFrame {
   uint16_t got = 0, count = 0;
   uint32_t size = 0;
   uint8_t fecPct = 0;
-  bool key = false, hevc = false, is444 = false;
+  bool key = false, is444 = false;
+  int codec = 0;  // VideoCodec value
   uint64_t firstUs = 0;
 };
 
@@ -137,7 +139,7 @@ class ClientSession {
   void NetLoop();
   bool Handshake();
   void OnVideo(const uint8_t* p, size_t n);
-  void DeliverFrame(std::vector<uint8_t>&& data, bool key, bool hevc, bool is444);
+  void DeliverFrame(std::vector<uint8_t>&& data, bool key, int codec, bool is444);
   void RequestKeyframe();
   void SendControl(ControlKind k, uint32_t v1 = 0, uint64_t v2 = 0);
   void DecodeLoop();
@@ -172,7 +174,7 @@ class ClientSession {
   uint64_t lastKeyReqUs_ = 0;
 
   // Decode queue
-  struct EncodedFrame { std::vector<uint8_t> data; bool key; bool hevc; bool is444; };
+  struct EncodedFrame { std::vector<uint8_t> data; bool key; int codec; bool is444; };
   std::mutex qMu_;
   std::condition_variable qCv_;
   std::deque<EncodedFrame> queue_;
