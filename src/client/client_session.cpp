@@ -827,7 +827,8 @@ void ClientSession::DeliverFrame(std::vector<uint8_t>&& data, bool key, int hevc
     const uint64_t now = NowUs();
     // Frames pile up for a moment while the decoder is being set up (start of a session, change
     // of codec). That says nothing about its speed, so the first three seconds don't count.
-    if (now - decReadyUs_ < 3'000'000ull) return;
+    const uint64_t ready = decReadyUs_;
+    if (now < ready || now - ready < 3'000'000ull) return;
     const int n = ++behind_;
     behindTimes_[n % 3] = now;
     // Three overloads within ten seconds while the picture is 10-bit: this PC can't afford the
@@ -852,6 +853,9 @@ void ClientSession::DecodeLoop() {
   SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
   VideoDecoder dec;
   int decHevc = -1, dec444 = -1, av1KeyFails = 0;
+  decReadyUs_ = ~0ull >> 1;  // no decoder yet in this session
+  behind_ = 0;
+  tenBitDropped_ = false;
   size_t decNameLen = 0;
   bool av1Refused = false, skipUntilKey = false;
   uint64_t lastCorruptUs = 0;
