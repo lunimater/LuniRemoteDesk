@@ -149,7 +149,7 @@ static AVFrame* To8Bit(const AVFrame* src) {
   return dst;
 }
 
-AVFrame* VideoDecoder::Decode(const uint8_t* data, size_t len) {
+AVFrame* VideoDecoder::Decode(const uint8_t* data, size_t len, bool show) {
   if (!c_) return nullptr;
   if (av_new_packet(pkt_, (int)len) < 0) return nullptr;
   memcpy(pkt_->data, data, len);
@@ -165,6 +165,10 @@ AVFrame* VideoDecoder::Decode(const uint8_t* data, size_t len) {
   while (avcodec_receive_frame(c_, f) == 0) {
     av_frame_free(&out);
     if ((f->flags & AV_FRAME_FLAG_CORRUPT) || f->decode_error_flags) corrupt_ = true;  // patched-up picture
+    if (!show) {
+      av_frame_unref(f);
+      continue;
+    }
     if (f->format == AV_PIX_FMT_D3D11) {
       AVFrame* sw = av_frame_alloc();
       // The graphics card hands back NV12 for 8-bit video and P010 for 10-bit.

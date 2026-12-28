@@ -113,6 +113,8 @@ class ClientSession {
   int AppLimitNotes() const { return appLimitNotes_; }
   // True once 10-bit was switched off because this PC could not decode it fast enough.
   bool TenBitDropped() const { return tenBitDropped_; }
+  // The lower frame rate this PC asked for because it could not decode faster; 0 if it never had to.
+  int FpsLowered() const { return fpsLowered_; }
   // Latest rumble request from the host for pad `index` (consumed on read).
   bool TakeRumble(int index, uint8_t& large, uint8_t& small);
   uint16_t HostPort() const { return hostPort_; }
@@ -181,6 +183,7 @@ class ClientSession {
   // Decoder overload: how often the queue overflowed, and whether 10-bit was given up because of it.
   std::atomic<int> behind_{0};
   std::atomic<bool> stream10_{false}, tenBitDropped_{false};
+  std::atomic<int> fpsLowered_{0};  // frame rate asked for because of overload; 0 = not lowered
   uint64_t behindTimes_[3] = {0, 0, 0};
   uint64_t behindSentUs_ = 0;
   std::atomic<uint64_t> decReadyUs_{~0ull >> 1};  // far future until the first decoder exists

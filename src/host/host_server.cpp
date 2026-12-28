@@ -1007,6 +1007,16 @@ void HostServer::HandleControl(const ControlMsg& m) {
         Log("host: the guest switched to monitor %d", (int)m.value1 + 1);
       }
       break;
+    case ControlKind::SetFps: {
+      const int want = std::clamp((int)m.value1, 30, 240);
+      if (want < fps_) {  // only ever down: the guest's PC can't decode the current rate
+        Log("host: the guest's PC can't keep up at %d fps; sending %d fps", fps_, want);
+        fps_ = want;
+        encoderReset_ = true;
+        keyRequested_ = true;
+      }
+      break;
+    }
     case ControlKind::No10Bit:
       if (!no10Bit_.exchange(true)) {
         Log("host: 10-bit is too heavy for the guest's PC; switching to 8-bit");
@@ -1170,7 +1180,7 @@ void HostServer::VideoLoop() {
   displayIndex_ = -1;
   const bool constantFps = cfg_.GetBool("constant_fps", false);
   const auto quality = cfg_.Get("quality", "balanced");
-  const uint64_t interval = 1'000'000ull / fps_;
+  uint64_t interval = 1'000'000ull / fps_;
   uint32_t frameId = 0;
   uint64_t lastEncode = 0;
   bool dirty = false, needInit = true;
@@ -1310,6 +1320,7 @@ void HostServer::VideoLoop() {
     }
 
     uint64_t now = NowUs();
+    interval = 1'000'000ull / std::max(1, fps_);  // the guest may lower the frame rate during a session
     uint64_t due = lastEncode + interval;
     unsigned timeout = now >= due ? 0 : (unsigned)((due - now) / 1000);
     // Idle desktop: block until something changes (a new frame returns at once).

@@ -165,7 +165,7 @@ class App {
   bool hud_ = false;
   bool padWarnShown_ = false;
   int appLimitSeen_ = 0;
-  bool tenBitNoteShown_ = false;
+  bool tenBitNoteShown_ = false, fpsNoteShown_ = false;
   std::vector<std::string> runningApps_;  // for Hosting > Privacy > Allowed apps
   bool vigemOk_ = true;
   MicCapture mic_;

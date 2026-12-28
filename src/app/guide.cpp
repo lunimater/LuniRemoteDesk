@@ -28,6 +28,11 @@ struct Release {
 // Newest first. Add a block here with every release.
 const std::vector<Release>& Releases() {
   static const std::vector<Release> list = {
+      {"0.9.30", "No more flicker when the PC can't keep up",
+       {"Fixed: with Sharp text (4:4:4), and sometimes without it, the picture flickered whenever a lot changed on screen. The connecting PC was falling behind, throwing frames away and asking for a fresh full picture again and again.",
+        "It now catches up quietly by not showing some frames while others are waiting, instead of starting over.",
+        "If it still can't keep up at more than 60 fps, the session drops to 60 fps by itself, with a short message.",
+        "Install on both PCs."}},
       {"0.9.29", "Squeezed picture with wrong colours",
        {"Fixed: when a session changed from 10-bit to 8-bit colour while running (for example after signing in on the lock screen), the picture could show up squeezed into the left half of the window with green and purple colours. The picture is now set up again whenever the colour depth changes.",
         "Install on the PC you connect from. The host does not need the update."}},

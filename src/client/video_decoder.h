@@ -22,7 +22,9 @@ class VideoDecoder {
   bool Init(int codec, bool allowHardware);  // codec: VideoCodec value (0 H.264, 1 H.265, 2 AV1)
   void Shutdown();
   // Returns a newly allocated frame (caller frees with av_frame_free) or null.
-  AVFrame* Decode(const uint8_t* data, size_t len);
+  // show=false decodes the frame (later frames build on it) but skips preparing a picture from
+  // it, which is most of the work. Used to catch up when frames are waiting. Returns null then.
+  AVFrame* Decode(const uint8_t* data, size_t len, bool show = true);
   const std::string& Name() const { return name_; }
   bool Is10Bit() const { return tenNoted_; }
   bool Hardware() const { return hw_ != nullptr; }

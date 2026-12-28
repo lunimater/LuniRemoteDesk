@@ -820,7 +820,9 @@ void ClientSession::DeliverFrame(std::vector<uint8_t>&& data, bool key, int hevc
     recorder_.OnVideo(data.data(), data.size(), key, hevc, w, h);  // does nothing unless a recording is on
   }
   std::lock_guard<std::mutex> lk(qMu_);
-  if (queue_.size() >= 4 && !key) {
+  // (The decoder first catches up by itself: while frames wait it skips showing some of them. Only
+  // when even that isn't enough does the queue fill up.)
+  if (queue_.size() >= 8 && !key) {
     // Decoder can't keep up: flush and resync on a keyframe.
     queue_.clear();
     waitingKey_ = true;
@@ -838,6 +840,14 @@ void ClientSession::DeliverFrame(std::vector<uint8_t>&& data, bool key, int hevc
       tenBitDropped_ = true;
       Log("client: 10-bit is too heavy for this PC; asking the host for 8-bit");
       SendControl(ControlKind::No10Bit);
+      behindTimes_[0] = behindTimes_[1] = behindTimes_[2] = 0;  // judge the 8-bit picture afresh
+    } else if (!fpsLowered_ && welcome_.fps > 60 && n >= 3 &&
+               now - std::min({behindTimes_[0], behindTimes_[1], behindTimes_[2]}) < 10'000'000ull) {
+      // Still falling behind at a high frame rate: a steady 60 beats a stuttering 120.
+      fpsLowered_ = 60;
+      Log("client: this PC can't decode %d fps; asking the host for 60", (int)welcome_.fps);
+      SendControl(ControlKind::SetFps, 60);
+      behindTimes_[0] = behindTimes_[1] = behindTimes_[2] = 0;
     }
     if (now - behindSentUs_ > 5'000'000ull) {
       behindSentUs_ = now;
@@ -857,17 +867,21 @@ void ClientSession::DecodeLoop() {
   decReadyUs_ = ~0ull >> 1;  // no decoder yet in this session
   behind_ = 0;
   tenBitDropped_ = false;
+  fpsLowered_ = 0;
   size_t decNameLen = 0;
   bool av1Refused = false, skipUntilKey = false;
   uint64_t lastCorruptUs = 0;
+  int skipRun = 0;
   while (run_) {
     EncodedFrame ef;
+    size_t waiting = 0;
     {
       std::unique_lock<std::mutex> lk(qMu_);
       qCv_.wait(lk, [&] { return !run_ || !queue_.empty(); });
       if (!run_) break;
       ef = std::move(queue_.front());
       queue_.pop_front();
+      waiting = queue_.size();
     }
     if (ef.codec == 2 && av1Refused) continue;  // waiting for the host to switch away from AV1
     // A change between 8-bit and 10-bit also needs a fresh decoder: one that was set up for
@@ -902,7 +916,11 @@ void ClientSession::DecodeLoop() {
     // coloured artifacts.
     if (skipUntilKey && !ef.key) continue;
     skipUntilKey = false;
-    AVFrame* f = dec.Decode(ef.data.data(), ef.data.size());
+    // Frames are waiting behind this one: decode it, but don't spend time turning it into a
+    // picture. At least every third frame is still shown, so the picture keeps moving.
+    const bool show = ef.key || waiting < 2 || skipRun >= 2;
+    skipRun = show ? 0 : skipRun + 1;
+    AVFrame* f = dec.Decode(ef.data.data(), ef.data.size(), show);
     if (dec.Name().size() != decNameLen) {  // the decoder learns "10-bit" from the first picture
       decNameLen = dec.Name().size();
       stream10_ = dec.Is10Bit();
@@ -927,7 +945,7 @@ void ClientSession::DecodeLoop() {
       SendControl(ControlKind::CodecFallback);
       continue;
     }
-    if (!f) continue;
+    if (!f) continue;  // also the frames skipped to catch up
     decodeUsTotal_ += NowUs() - t0;
     ++framesDecoded_;
     {
