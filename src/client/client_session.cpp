@@ -755,6 +755,7 @@ void ClientSession::OnVideo(const uint8_t* p, size_t n) {
     f.fecPct = vh.fecPct;
     f.key = vh.flags & kVideoKeyframe;
     f.is444 = vh.flags & kVideo444;
+    f.ten = vh.flags & kVideo10Bit;
     f.codec = vh.codec;
     f.data.assign((size_t)vh.fragCount * kVideoChunk, 0);
     f.have.assign(vh.fragCount, false);
@@ -789,7 +790,7 @@ void ClientSession::OnVideo(const uint8_t* p, size_t n) {
   // Frame complete. Every P-frame depends on the previous one, so a gap
   // means we must wait for the keyframe we're about to ask for.
   bool contiguous = lastDelivered_ == 0 || vh.frameId == lastDelivered_ + 1;
-  bool key = f.key, is444 = f.is444;
+  bool key = f.key, is444 = f.is444, ten = f.ten;
   int hevc = f.codec;
   std::vector<uint8_t> frame = std::move(f.data);
   frame.resize(f.size);
@@ -805,10 +806,10 @@ void ClientSession::OnVideo(const uint8_t* p, size_t n) {
     RequestKeyframe();
     return;
   }
-  DeliverFrame(std::move(frame), key, hevc, is444);
+  DeliverFrame(std::move(frame), key, hevc, is444, ten);
 }
 
-void ClientSession::DeliverFrame(std::vector<uint8_t>&& data, bool key, int hevc, bool is444) {
+void ClientSession::DeliverFrame(std::vector<uint8_t>&& data, bool key, int hevc, bool is444, bool ten) {
   {
     int w, h;
     {
@@ -845,14 +846,14 @@ void ClientSession::DeliverFrame(std::vector<uint8_t>&& data, bool key, int hevc
     return;
   }
   if (key) queue_.clear();
-  queue_.push_back({std::move(data), key, hevc, is444});
+  queue_.push_back({std::move(data), key, hevc, is444, ten});
   qCv_.notify_one();
 }
 
 void ClientSession::DecodeLoop() {
   SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
   VideoDecoder dec;
-  int decHevc = -1, dec444 = -1, av1KeyFails = 0;
+  int decHevc = -1, dec444 = -1, decTen = -1, av1KeyFails = 0;
   decReadyUs_ = ~0ull >> 1;  // no decoder yet in this session
   behind_ = 0;
   tenBitDropped_ = false;
@@ -869,7 +870,10 @@ void ClientSession::DecodeLoop() {
       queue_.pop_front();
     }
     if (ef.codec == 2 && av1Refused) continue;  // waiting for the host to switch away from AV1
-    if (ef.codec != decHevc || (int)ef.is444 != dec444) {
+    // A change between 8-bit and 10-bit also needs a fresh decoder: one that was set up for
+    // 10-bit keeps reading two bytes per pixel, which shows an 8-bit picture squeezed into the
+    // left half of the window with wrong colours.
+    if (ef.codec != decHevc || (int)ef.is444 != dec444 || (int)ef.ten != decTen) {
       if (!ef.key) continue;
       // 4:4:4 can't be decoded by GPUs through D3D11: use all CPU cores instead.
       // AV1 is the opposite: it is decoded by the GPU only.
@@ -889,6 +893,7 @@ void ClientSession::DecodeLoop() {
       stream10_ = false;
       decHevc = ef.codec;
       dec444 = ef.is444;
+      decTen = ef.ten;
       std::lock_guard<std::mutex> lk(statsMu_);
       stats_.decoder = dec.Name();
     }

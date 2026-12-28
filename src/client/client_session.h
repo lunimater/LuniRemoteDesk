@@ -77,7 +77,7 @@ struct PendingFrame {
   uint16_t got = 0, count = 0;
   uint32_t size = 0;
   uint8_t fecPct = 0;
-  bool key = false, is444 = false;
+  bool key = false, is444 = false, ten = false;
   int codec = 0;  // VideoCodec value
   uint64_t firstUs = 0;
 };
@@ -156,7 +156,7 @@ class ClientSession {
   void NetLoop();
   bool Handshake();
   void OnVideo(const uint8_t* p, size_t n);
-  void DeliverFrame(std::vector<uint8_t>&& data, bool key, int codec, bool is444);
+  void DeliverFrame(std::vector<uint8_t>&& data, bool key, int codec, bool is444, bool ten);
   void RequestKeyframe();
   void SendControl(ControlKind k, uint32_t v1 = 0, uint64_t v2 = 0);
   void DecodeLoop();
@@ -198,7 +198,7 @@ class ClientSession {
   uint64_t lastKeyReqUs_ = 0;
 
   // Decode queue
-  struct EncodedFrame { std::vector<uint8_t> data; bool key; int codec; bool is444; };
+  struct EncodedFrame { std::vector<uint8_t> data; bool key; int codec; bool is444; bool ten; };
   std::mutex qMu_;
   std::condition_variable qCv_;
   std::deque<EncodedFrame> queue_;

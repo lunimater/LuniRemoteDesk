@@ -28,6 +28,9 @@ struct Release {
 // Newest first. Add a block here with every release.
 const std::vector<Release>& Releases() {
   static const std::vector<Release> list = {
+      {"0.9.29", "Squeezed picture with wrong colours",
+       {"Fixed: when a session changed from 10-bit to 8-bit colour while running (for example after signing in on the lock screen), the picture could show up squeezed into the left half of the window with green and purple colours. The picture is now set up again whenever the colour depth changes.",
+        "Install on the PC you connect from. The host does not need the update."}},
       {"0.9.28", "10-bit stays on",
        {"Fixed: 0.9.27 switched 10-bit colour off in the first second of every session, mistaking the normal start-up moment for a slow PC. It is now only switched off when the PC really falls behind during the session.",
         "Install on both PCs (the fix is on the connecting side)."}},
