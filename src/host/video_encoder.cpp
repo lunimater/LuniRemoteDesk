@@ -1,4 +1,5 @@
 #include "video_encoder.h"
+#include <algorithm>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -68,6 +69,8 @@ static void ApplyEncoderOptions(AVCodecContext* c, const std::string& name, Enco
 // Size of the rate-control buffer in frames. Bigger lets detailed or
 // fast-moving frames borrow bits (sharper), at the cost of occasional
 // larger frames (a little more latency on slow links).
+// (Counted in frames at 60 fps; at higher rates the callers scale it up so the allowance stays
+// the same length of time. Otherwise full frames at 120 fps get half the data and look coarse.)
 static double VbvFrames(EncodeQuality q) {
   switch (q) {
     case EncodeQuality::LowLatency: return 1.5;
@@ -162,7 +165,7 @@ bool VideoEncoder::TryOpen(const char* name, bool gpuInput, bool chroma444) {
   c_->framerate = AVRational{s_.fps, 1};
   c_->bit_rate = (int64_t)s_.bitrateKbps * 1000;
   c_->rc_max_rate = c_->bit_rate;
-  c_->rc_buffer_size = (int)(c_->bit_rate / s_.fps * VbvFrames(s_.quality));
+  c_->rc_buffer_size = (int)(c_->bit_rate / s_.fps * VbvFrames(s_.quality) * std::max(1.0, s_.fps / 60.0));
   c_->gop_size = s_.fps * 120;  // keyframes come on request, not on a timer
   c_->max_b_frames = 0;
   c_->flags |= AV_CODEC_FLAG_LOW_DELAY;
@@ -254,7 +257,7 @@ void VideoEncoder::SetBitrate(int kbps) {
   // NVENC/AMF pick this up on the next frame without a keyframe.
   c_->bit_rate = (int64_t)kbps * 1000;
   c_->rc_max_rate = c_->bit_rate;
-  c_->rc_buffer_size = (int)(c_->bit_rate / s_.fps * VbvFrames(s_.quality));
+  c_->rc_buffer_size = (int)(c_->bit_rate / s_.fps * VbvFrames(s_.quality) * std::max(1.0, s_.fps / 60.0));
 }
 
 bool VideoEncoder::Encode(ID3D11Texture2D* src, bool forceKey, std::vector<EncodedPacket>& out) {

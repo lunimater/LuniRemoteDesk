@@ -32,6 +32,7 @@ const std::vector<Release>& Releases() {
        {"Fixed: with Sharp text (4:4:4), and sometimes without it, the picture flickered whenever a lot changed on screen. The connecting PC was falling behind, throwing frames away and asking for a fresh full picture again and again.",
         "It now catches up quietly by not showing some frames while others are waiting, instead of starting over.",
         "If it still can't keep up at more than 60 fps, the session drops to 60 fps by itself, with a short message.",
+        "Coloured smears in dark areas: these were the fresh full pictures themselves, which arrive coarse and take a moment to sharpen. There are now far fewer of them, and above 60 fps each one gets a fairer share of data.",
         "Install on both PCs."}},
       {"0.9.29", "Squeezed picture with wrong colours",
        {"Fixed: when a session changed from 10-bit to 8-bit colour while running (for example after signing in on the lock screen), the picture could show up squeezed into the left half of the window with green and purple colours. The picture is now set up again whenever the colour depth changes.",
